@@ -42,6 +42,9 @@ func (m *promptModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *promptModel) View() string {
+	if m.form.State != huh.StateNormal {
+		return ""
+	}
 	v := strings.TrimRight(m.form.View(), "\n")
 	hint := tui.Hint(cliHuhTheme(), tui.Cancel)
 	return v + "\n" + hint + "\n"
