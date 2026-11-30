@@ -620,7 +620,7 @@ func TestAgentLogs(t *testing.T) {
 		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantExactOut: "No logs found in the last 2h. Widen the window with --since.\n", wantWorkload: "my-agent-agent"},
 		{name: "--since rejects zero", since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantErrText: "--since must be a positive duration, got 0s"},
 		{name: "--since rejects a negative duration", since: "-5m", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantErrText: "--since must be a positive duration, got -5m0s"},
-		{name: "--since is ignored with --tail", tail: true, since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
+		{name: "--since cannot be combined with --tail", tail: true, since: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantErrText: "--since cannot be used with --tail, which streams from now"},
 		{name: "deployment not found", listStatus: http.StatusOK, logsStatus: http.StatusNotFound, logsBody: `{}`, wantErr: true},
 		{name: "--workload by knowledge entry name", workload: "chat-sandbox", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-knowledge-chat-sandbox"},
 		{name: "--workload by full workload name", workload: "my-agent-knowledge-vectors", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-knowledge-vectors"},
@@ -672,7 +672,10 @@ func TestAgentLogs(t *testing.T) {
 			}
 			if tc.since != "" {
 				require.NoError(t, agentLogsCmd.Flags().Set("since", tc.since))
-				t.Cleanup(func() { agentLogsCmd.Flags().Set("since", agentLogsDefaultWindow.String()) }) //nolint:errcheck
+				t.Cleanup(func() {
+					agentLogsCmd.Flags().Set("since", agentLogsDefaultWindow.String()) //nolint:errcheck
+					agentLogsCmd.Flags().Lookup("since").Changed = false
+				})
 			}
 			if tc.tail {
 				require.NoError(t, agentLogsCmd.Flags().Set("tail", "true"))

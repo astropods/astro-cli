@@ -127,7 +127,7 @@ func init() {
 	agentRestartCmd.Flags().String("component", "", "Component to restart (agent)")
 	agentRestartCmd.MarkFlagRequired("component") //nolint:errcheck,gosec
 	agentLogsCmd.Flags().String("workload", "", "Workload to read logs from, optionally with a container suffix (workload[/container]). Workload accepts the full name (e.g. my-agent-knowledge-vectors), an entry-name suffix (e.g. vectors), or a component (agent, messaging, collector). Container picks a specific container in the pod (e.g. agent/messaging); omitting it reads logs from all containers in the workload. Defaults to the agent workload.")
-	agentLogsCmd.Flags().Duration("since", agentLogsDefaultWindow, fmt.Sprintf("How far back to read, for example 2h. Returns at most the newest %d lines in that window. Ignored with --tail", agentLogsTailLines))
+	agentLogsCmd.Flags().Duration("since", agentLogsDefaultWindow, fmt.Sprintf("How far back to read, for example 2h. Returns at most the newest %d lines in that window. Cannot be used with --tail", agentLogsTailLines))
 	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time")
 }
 
@@ -671,7 +671,10 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 func runAgentLogs(cmd *cobra.Command, args []string) error {
 	tail, _ := cmd.Flags().GetBool("tail")
 	window, _ := cmd.Flags().GetDuration("since")
-	if !tail && window <= 0 {
+	if tail && cmd.Flags().Changed("since") {
+		return errLogsSinceWithTail()
+	}
+	if window <= 0 {
 		return errLogsSinceNotPositive(window)
 	}
 
