@@ -107,12 +107,24 @@ func buildDeployPlan(entry deployspec.Environment, stored *deployTemplateRespons
 	} else {
 		plan.Kept = append(plan.Kept, "variables")
 	}
-	if len(entry.Schedules) > 0 {
+	if len(entry.Schedules) > 0 || len(entry.Jobs) > 0 {
 		for _, name := range sortedKeys(entry.Schedules) {
 			add("Schedule", name, func(t deployTemplateResponse) string { return t.Schedules[name] })
 		}
+		for _, name := range sortedKeys(entry.Jobs) {
+			job := entry.Jobs[name]
+			if job.Schedule != "" {
+				add("Schedule", name, func(t deployTemplateResponse) string { return t.Schedules[name] })
+			}
+			if job.Overlap != "" {
+				add("Overlap", name, func(t deployTemplateResponse) string { return t.Jobs[name].Overlap })
+			}
+			if job.Timeout != "" {
+				add("Timeout", name, func(t deployTemplateResponse) string { return t.Jobs[name].Timeout })
+			}
+		}
 	} else {
-		plan.Kept = append(plan.Kept, "schedules")
+		plan.Kept = append(plan.Kept, "jobs")
 	}
 	if len(entry.Knowledge) > 0 {
 		for _, name := range sortedKeys(entry.Knowledge) {
