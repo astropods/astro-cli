@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/astropods/astro-cli/internal/buildinfo"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,4 +53,40 @@ func TestPrintCanceledWritesDimCanceledLine(t *testing.T) {
 	var buf bytes.Buffer
 	printCanceled(&buf)
 	require.Equal(t, colorDim+"Canceled."+colorReset+"\n", buf.String())
+}
+
+func TestFormatLogWindow(t *testing.T) {
+	cases := []struct {
+		window time.Duration
+		want   string
+	}{
+		{15 * time.Minute, "15m"},
+		{2 * time.Hour, "2h"},
+		{90 * time.Minute, "1h30m"},
+		{45 * time.Second, "45s"},
+		{time.Hour + 30*time.Second, "1h0m30s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			assert.Equal(t, tc.want, formatLogWindow(tc.window))
+		})
+	}
+}
+
+func TestMsgNoLogsFound(t *testing.T) {
+	cases := []struct {
+		name   string
+		window time.Duration
+		want   string
+	}{
+		{"default window suggests a wider one", 15 * time.Minute, "No logs found in the last 15m. Widen the window with --since, for example --since 2h."},
+		{"just under two hours still suggests 2h", 119 * time.Minute, "No logs found in the last 1h59m. Widen the window with --since, for example --since 2h."},
+		{"two hours drops the example", 2 * time.Hour, "No logs found in the last 2h. Widen the window with --since."},
+		{"a day drops the example", 24 * time.Hour, "No logs found in the last 24h. Widen the window with --since."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, msgNoLogsFound(tc.window))
+		})
+	}
 }

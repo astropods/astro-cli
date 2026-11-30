@@ -604,6 +604,7 @@ func TestAgentLogs(t *testing.T) {
 		logsStatus    int
 		logsBody      string
 		wantErr       bool
+		wantErrText   string
 		wantOut       string
 		wantExactOut  string
 		wantWorkload  string
@@ -615,10 +616,11 @@ func TestAgentLogs(t *testing.T) {
 		{name: "unknown container rejected locally", workload: "agent/collector", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
 		{name: "with --id skips lookup", useID: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--tail streams SSE", tail: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "empty logs name the default window", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 15 * time.Minute, wantExactOut: msgNoLogsFound(15*time.Minute) + "\n", wantWorkload: "my-agent-agent"},
-		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantExactOut: msgNoLogsFound(2*time.Hour) + "\n", wantWorkload: "my-agent-agent"},
-		{name: "--since rejects zero", since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
-		{name: "--since rejects a negative duration", since: "-5m", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
+		{name: "empty logs name the default window", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 15 * time.Minute, wantExactOut: "No logs found in the last 15m. Widen the window with --since, for example --since 2h.\n", wantWorkload: "my-agent-agent"},
+		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantExactOut: "No logs found in the last 2h. Widen the window with --since.\n", wantWorkload: "my-agent-agent"},
+		{name: "--since rejects zero", since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantErrText: "--since must be a positive duration, got 0s"},
+		{name: "--since rejects a negative duration", since: "-5m", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantErrText: "--since must be a positive duration, got -5m0s"},
+		{name: "--since is ignored with --tail", tail: true, since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "deployment not found", listStatus: http.StatusOK, logsStatus: http.StatusNotFound, logsBody: `{}`, wantErr: true},
 		{name: "--workload by knowledge entry name", workload: "chat-sandbox", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-knowledge-chat-sandbox"},
 		{name: "--workload by full workload name", workload: "my-agent-knowledge-vectors", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-knowledge-vectors"},
@@ -631,7 +633,9 @@ func TestAgentLogs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lookupCalled := false
 			var capturedWorkload, capturedContainer, capturedSince string
+			requests := 0
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
 				if strings.Contains(r.URL.Path, "/logs/stream") {
 					capturedWorkload = r.URL.Query().Get("workload")
 					capturedContainer = r.URL.Query().Get("container")
@@ -690,6 +694,10 @@ func TestAgentLogs(t *testing.T) {
 			err := runAgentLogs(agentLogsCmd, nil)
 			if tc.wantErr {
 				require.Error(t, err)
+				if tc.wantErrText != "" {
+					assert.EqualError(t, err, tc.wantErrText)
+					assert.Zero(t, requests, "a bad flag value should fail before any API call")
+				}
 			} else {
 				require.NoError(t, err)
 				if tc.wantExactOut != "" {
