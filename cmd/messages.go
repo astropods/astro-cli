@@ -1739,3 +1739,8 @@ func formatLogWindow(window time.Duration) string {
 func errLogsSinceNotPositive(since time.Duration) error {
 	return fmt.Errorf("--since must be a positive duration, got %s", since)
 }
+
+// errLogsSinceWithTail rejects a window on a stream, which has no history to read.
+func errLogsSinceWithTail() error {
+	return errors.New("--since cannot be used with --tail, which streams from now")
+}
