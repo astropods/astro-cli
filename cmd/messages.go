@@ -1877,6 +1877,9 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 // msgNoLogsFound names the window searched, so a quiet agent reads differently
 // from logs that are broken.
 func msgNoLogsFound(window time.Duration) string {
+	if window >= 2*time.Hour {
+		return fmt.Sprintf("No logs found in the last %s. Widen the window with --since.", formatLogWindow(window))
+	}
 	return fmt.Sprintf("No logs found in the last %s. Widen the window with --since, for example --since 2h.", formatLogWindow(window))
 }
 
