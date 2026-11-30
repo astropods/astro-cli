@@ -17,11 +17,14 @@ var evalConfigureCmd = &cobra.Command{
 	Short: "Show or change evaluation settings",
 	Long: "With no setting flags, prints the deployment's evaluation settings. " +
 		"Auto-add admits a trace to the deployment's dataset once its evaluation run completes and every evaluator " +
-		"is at or above the minimum confidence. Only the flags you pass change; the rest keep their current values. " +
+		"is at or above the minimum confidence. Auto-run runs the AI judge on a sample of the deployment's new traces, " +
+		"up to a daily cap of runs per UTC day. Only the flags you pass change; the rest keep their current values. " +
 		"Changing a setting needs permission to run the agent's evaluations.",
 	Example: "  ast eval configure --name my-agent\n" +
 		"  ast eval configure --name my-agent --auto-add on --auto-add-min-confidence 0.8 --auto-add-update-on-reevaluation\n" +
-		"  ast eval configure --name my-agent --auto-add off",
+		"  ast eval configure --name my-agent --auto-add off\n" +
+		"  ast eval configure --name my-agent --auto-run on --auto-run-sample-rate 0.1 --auto-run-daily-cap 200\n" +
+		"  ast eval configure --name my-agent --auto-run off",
 	Args: agentTargetArgs,
 	RunE: runEvalConfigure,
 }
@@ -32,6 +35,9 @@ func init() {
 	evalConfigureCmd.Flags().String("auto-add", "", "Turn auto-add to the dataset on or off")
 	evalConfigureCmd.Flags().String("auto-add-min-confidence", "", "Lowest evaluator confidence that adds a trace, from 0 to 1")
 	evalConfigureCmd.Flags().Bool("auto-add-update-on-reevaluation", false, "Let a re-evaluation update an auto-added item (=false turns it off)")
+	evalConfigureCmd.Flags().String("auto-run", "", "Turn auto-run of the AI judge on or off")
+	evalConfigureCmd.Flags().String("auto-run-sample-rate", "", "Share of new traces to judge, greater than 0 and at most 1")
+	evalConfigureCmd.Flags().String("auto-run-daily-cap", "", fmt.Sprintf("Most automatic runs per UTC day, at least 1 (default %d)", evalAutoRunDefaultDailyCap))
 	evalConfigureCmd.Flags().Bool("json", false, "Print raw JSON output")
 }
 
@@ -41,24 +47,65 @@ type datasetAutoAddSettings struct {
 	UpdateOnReevaluation bool    `json:"update_on_reevaluation"`
 }
 
+const evalAutoRunDefaultDailyCap = 200
+
+type evalAutoRunSettings struct {
+	Enabled       bool    `json:"enabled"`
+	SampleRate    float64 `json:"sample_rate,omitempty"`
+	MaxRunsPerDay int     `json:"max_runs_per_day,omitempty"`
+	RunsToday     int     `json:"runs_today"`
+}
+
+type evalSettings struct {
+	datasetAutoAddSettings
+	AutoRun evalAutoRunSettings `json:"auto_run"`
+}
+
 type evalConfigureChanges struct {
 	autoAdd              string
 	minConfidence        *float64
 	updateOnReevaluation *bool
+	autoRun              string
+	sampleRate           *float64
+	dailyCap             *int
 }
 
-func (c evalConfigureChanges) any() bool {
-	return c.autoAdd != "" || c.minConfidence != nil || c.updateOnReevaluation != nil
+func (c evalConfigureChanges) autoAddChanged() bool {
+	return c.autoAdd != "" || c.settingsChanged()
 }
 
 func (c evalConfigureChanges) settingsChanged() bool {
 	return c.minConfidence != nil || c.updateOnReevaluation != nil
 }
 
+func (c evalConfigureChanges) autoRunChanged() bool {
+	return c.autoRun != "" || c.autoRunSettingsChanged()
+}
+
+func (c evalConfigureChanges) autoRunSettingsChanged() bool {
+	return c.sampleRate != nil || c.dailyCap != nil
+}
+
 func parseMinConfidence(value string) (float64, error) {
 	parsed, err := strconv.ParseFloat(value, 64)
 	if err != nil || math.IsNaN(parsed) || parsed < 0 || parsed > 1 {
 		return 0, errEvalConfigureMinConfidence(value)
+	}
+	return parsed, nil
+}
+
+func parseSampleRate(value string) (float64, error) {
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(parsed) || parsed <= 0 || parsed > 1 {
+		return 0, errEvalConfigureSampleRate(value)
+	}
+	return parsed, nil
+}
+
+func parseDailyCap(value string) (int, error) {
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 1 || parsed > math.MaxInt32 {
+		return 0, errEvalConfigureDailyCap(value)
 	}
 	return parsed, nil
 }
@@ -87,6 +134,31 @@ func parseEvalConfigureFlags(cmd *cobra.Command) (evalConfigureChanges, error) {
 	if changes.autoAdd == "off" && changes.settingsChanged() {
 		return changes, errEvalConfigureOffWithSettings()
 	}
+	if flags.Changed("auto-run") {
+		changes.autoRun, _ = flags.GetString("auto-run")
+		if changes.autoRun != "on" && changes.autoRun != "off" {
+			return changes, errEvalConfigureAutoRunValue(changes.autoRun)
+		}
+	}
+	if flags.Changed("auto-run-sample-rate") {
+		raw, _ := flags.GetString("auto-run-sample-rate")
+		value, err := parseSampleRate(raw)
+		if err != nil {
+			return changes, err
+		}
+		changes.sampleRate = &value
+	}
+	if flags.Changed("auto-run-daily-cap") {
+		raw, _ := flags.GetString("auto-run-daily-cap")
+		value, err := parseDailyCap(raw)
+		if err != nil {
+			return changes, err
+		}
+		changes.dailyCap = &value
+	}
+	if changes.autoRun == "off" && changes.autoRunSettingsChanged() {
+		return changes, errEvalConfigureAutoRunOffWithSettings()
+	}
 	return changes, nil
 }
 
@@ -105,26 +177,47 @@ func runEvalConfigure(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	settings, err := applyDatasetAutoAdd(cmd, at, verbose, dep, changes)
+	if err != nil {
+		return err
+	}
+	autoRun, err := applyEvalAutoRun(cmd, at, verbose, dep, changes)
+	if err != nil {
+		return err
+	}
+	combined := evalSettings{datasetAutoAddSettings: settings, AutoRun: autoRun}
+
+	w := cmd.OutOrStdout()
+	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
+		return writeJSON(w, combined)
+	}
+	writeEvalSettings(cmd, dep, combined)
+	return nil
+}
+
+func applyDatasetAutoAdd(
+	cmd *cobra.Command, at AccountToken, verbose bool, dep *agentDeployment, changes evalConfigureChanges,
+) (datasetAutoAddSettings, error) {
 	path := apiPath(evalBaseURL(), at.Account, "agents", dep.Name, "evaluations", "dataset-auto-add")
 	query := "?" + url.Values{"deployment_id": {dep.ID}}.Encode()
 
 	var settings datasetAutoAddSettings
 	status, err := apiCall(cmd.Context(), http.MethodGet, path+query, nil, at.Token, verbose, &settings)
 	if err := evalConfigureError(status, err, dep); err != nil {
-		return err
+		return settings, err
 	}
 
 	switch {
-	case !changes.any():
+	case !changes.autoAddChanged():
 	case changes.autoAdd == "off" && !settings.Enabled:
 	case changes.autoAdd == "off":
 		status, err = apiCall(cmd.Context(), http.MethodDelete, path+query, nil, at.Token, verbose, &settings)
 		if err := evalConfigureError(status, err, dep); err != nil {
-			return err
+			return settings, err
 		}
 	default:
 		if !settings.Enabled && changes.autoAdd != "on" {
-			return errEvalConfigureAutoAddIsOff(deploymentLabel(dep))
+			return settings, errEvalConfigureAutoAddIsOff(deploymentLabel(dep))
 		}
 		body := map[string]any{
 			"deployment_id":          dep.ID,
@@ -139,16 +232,65 @@ func runEvalConfigure(cmd *cobra.Command, _ []string) error {
 		}
 		status, err = apiCall(cmd.Context(), http.MethodPut, path, body, at.Token, verbose, &settings)
 		if err := evalConfigureError(status, err, dep); err != nil {
-			return err
+			return settings, err
 		}
 	}
+	return settings, nil
+}
 
-	w := cmd.OutOrStdout()
-	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
-		return writeJSON(w, settings)
+func applyEvalAutoRun(
+	cmd *cobra.Command, at AccountToken, verbose bool, dep *agentDeployment, changes evalConfigureChanges,
+) (evalAutoRunSettings, error) {
+	path := apiPath(evalBaseURL(), at.Account, "agents", dep.Name, "evaluations", "auto-run")
+	query := "?" + url.Values{"deployment_id": {dep.ID}}.Encode()
+
+	var settings evalAutoRunSettings
+	status, err := apiCall(cmd.Context(), http.MethodGet, path+query, nil, at.Token, verbose, &settings)
+	if err := evalConfigureError(status, err, dep); err != nil {
+		return settings, err
 	}
-	writeEvalSettings(cmd, dep, settings)
-	return nil
+	runsToday := settings.RunsToday
+
+	switch {
+	case !changes.autoRunChanged():
+		return settings, nil
+	case changes.autoRun == "off" && !settings.Enabled:
+		return settings, nil
+	case changes.autoRun == "off":
+		status, err = apiCall(cmd.Context(), http.MethodDelete, path+query, nil, at.Token, verbose, &settings)
+		if err := evalConfigureError(status, err, dep); err != nil {
+			return settings, err
+		}
+		return settings, nil
+	}
+
+	if !settings.Enabled && changes.autoRun != "on" {
+		return settings, errEvalConfigureAutoRunIsOff(deploymentLabel(dep))
+	}
+	sampleRate, dailyCap := settings.SampleRate, settings.MaxRunsPerDay
+	if !settings.Enabled {
+		sampleRate, dailyCap = 0, evalAutoRunDefaultDailyCap
+	}
+	if changes.sampleRate != nil {
+		sampleRate = *changes.sampleRate
+	}
+	if changes.dailyCap != nil {
+		dailyCap = *changes.dailyCap
+	}
+	if sampleRate == 0 {
+		return settings, errEvalConfigureAutoRunNeedsSampleRate(deploymentLabel(dep))
+	}
+	body := map[string]any{
+		"deployment_id":    dep.ID,
+		"sample_rate":      sampleRate,
+		"max_runs_per_day": dailyCap,
+	}
+	status, err = apiCall(cmd.Context(), http.MethodPut, path, body, at.Token, verbose, &settings)
+	if err := evalConfigureError(status, err, dep); err != nil {
+		return settings, err
+	}
+	settings.RunsToday = runsToday
+	return settings, nil
 }
 
 func evalConfigureError(status int, err error, dep *agentDeployment) error {
@@ -166,17 +308,26 @@ func evalConfigureError(status int, err error, dep *agentDeployment) error {
 	return err
 }
 
-func writeEvalSettings(cmd *cobra.Command, dep *agentDeployment, settings datasetAutoAddSettings) {
+func writeEvalSettings(cmd *cobra.Command, dep *agentDeployment, settings evalSettings) {
 	w := cmd.OutOrStdout()
 	dim := color.New(color.Faint)
 	dim.Fprintf(w, "Evaluation settings for %s\n", deploymentLabel(dep)) //nolint:errcheck,gosec
-	if !settings.Enabled {
+	if settings.Enabled {
+		fmt.Fprintln(w, "  Auto-add to dataset:      on")                                         //nolint:errcheck,gosec
+		fmt.Fprintf(w, "  Minimum confidence:       %s\n", formatPercent(settings.MinConfidence)) //nolint:errcheck,gosec
+		fmt.Fprintf(w, "  Update on re-evaluation:  %s\n", onOff(settings.UpdateOnReevaluation))  //nolint:errcheck,gosec
+	} else {
 		fmt.Fprintln(w, "  Auto-add to dataset:      off") //nolint:errcheck,gosec
+	}
+	autoRun := settings.AutoRun
+	if !autoRun.Enabled {
+		fmt.Fprintln(w, "  Auto-run AI judge:        off") //nolint:errcheck,gosec
 		return
 	}
-	fmt.Fprintln(w, "  Auto-add to dataset:      on")                                         //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Minimum confidence:       %s\n", formatPercent(settings.MinConfidence)) //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Update on re-evaluation:  %s\n", onOff(settings.UpdateOnReevaluation))  //nolint:errcheck,gosec
+	fmt.Fprintln(w, "  Auto-run AI judge:        on")                                     //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Sample rate:              %s\n", formatPercent(autoRun.SampleRate)) //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Daily cap:                %d runs\n", autoRun.MaxRunsPerDay)        //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Runs today:               %d\n", autoRun.RunsToday)                 //nolint:errcheck,gosec
 }
 
 func formatPercent(v float64) string {
