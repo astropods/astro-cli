@@ -1873,3 +1873,26 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 	fmt.Fprintf(&b, "\n    %sDeploy it:%s  %s\n\n", colorDim, colorReset, deployCommand)
 	return b.String()
 }
+
+// msgNoLogsFound names the window searched, so a quiet agent reads differently
+// from logs that are broken.
+func msgNoLogsFound(window time.Duration) string {
+	return fmt.Sprintf("No logs found in the last %s. Widen the window with --since, for example --since 2h.", formatLogWindow(window))
+}
+
+// formatLogWindow drops the zero units Duration.String adds ("15m0s", "2h0m0s").
+func formatLogWindow(window time.Duration) string {
+	s := window.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// errLogsSinceNotPositive rejects a window that reaches back no time at all.
+func errLogsSinceNotPositive(since time.Duration) error {
+	return fmt.Errorf("--since must be a positive duration, got %s", since)
+}

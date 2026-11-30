@@ -22,6 +22,9 @@ import (
 	"github.com/astropods/astro-cli/internal/theme"
 )
 
+// agentLogsDefaultWindow is how far back `ast agent logs` reads unless --since says otherwise.
+const agentLogsDefaultWindow = 15 * time.Minute
+
 // agentLogsTailLines is how many recent lines `ast agent logs` fetches. The
 // server defaults to 200, which is a few seconds of a debug-level sidecar.
 const agentLogsTailLines = 500
@@ -124,6 +127,7 @@ func init() {
 	agentRestartCmd.Flags().String("component", "", "Component to restart (agent)")
 	agentRestartCmd.MarkFlagRequired("component") //nolint:errcheck,gosec
 	agentLogsCmd.Flags().String("workload", "", "Workload to read logs from, optionally with a container suffix (workload[/container]). Workload accepts the full name (e.g. my-agent-knowledge-vectors), an entry-name suffix (e.g. vectors), or a component (agent, messaging, collector). Container picks a specific container in the pod (e.g. agent/messaging); omitting it reads logs from all containers in the workload. Defaults to the agent workload.")
+	agentLogsCmd.Flags().Duration("since", agentLogsDefaultWindow, "How far back to read, for example 2h. Ignored with --tail")
 	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time")
 }
 
@@ -686,7 +690,11 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	since := time.Now().UTC().Add(-15 * time.Minute).Format(time.RFC3339)
+	window, _ := cmd.Flags().GetDuration("since")
+	if window <= 0 {
+		return errLogsSinceNotPositive(window)
+	}
+	since := time.Now().UTC().Add(-window).Format(time.RFC3339)
 	tail, _ := cmd.Flags().GetBool("tail")
 
 	w := cmd.OutOrStdout()
@@ -770,5 +778,5 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return printLogs(w, bytes.NewReader(raw))
+	return printLogs(w, bytes.NewReader(raw), window)
 }

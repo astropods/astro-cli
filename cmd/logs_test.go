@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPrintLogs_FormatsEntries(t *testing.T) {
@@ -14,7 +15,7 @@ func TestPrintLogs_FormatsEntries(t *testing.T) {
 	]`)
 
 	var buf bytes.Buffer
-	if err := printLogs(&buf, body); err != nil {
+	if err := printLogs(&buf, body, 15*time.Minute); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	out := buf.String()
@@ -34,7 +35,7 @@ func TestPrintLogs_EmptyLevelDefaultsToInfo(t *testing.T) {
 	body := strings.NewReader(`[{"timestamp":"2026-04-13T10:00:00Z","level":"","message":"no level set"}]`)
 
 	var buf bytes.Buffer
-	if err := printLogs(&buf, body); err != nil {
+	if err := printLogs(&buf, body, 15*time.Minute); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -47,7 +48,7 @@ func TestPrintLogs_NoTimestampOmitsIt(t *testing.T) {
 	body := strings.NewReader(`[{"timestamp":"","level":"INFO","message":"no timestamp"}]`)
 
 	var buf bytes.Buffer
-	if err := printLogs(&buf, body); err != nil {
+	if err := printLogs(&buf, body, 15*time.Minute); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -59,7 +60,7 @@ func TestPrintLogs_NoTimestampOmitsIt(t *testing.T) {
 func TestPrintLogs_EmptyArray(t *testing.T) {
 	body := strings.NewReader(`[]`)
 	var buf bytes.Buffer
-	if err := printLogs(&buf, body); err != nil {
+	if err := printLogs(&buf, body, 15*time.Minute); err != nil {
 		t.Fatalf("unexpected error on empty array: %v", err)
 	}
 	if !strings.Contains(buf.String(), "No logs found") {
@@ -70,7 +71,7 @@ func TestPrintLogs_EmptyArray(t *testing.T) {
 func TestPrintLogs_InvalidJSON(t *testing.T) {
 	body := strings.NewReader(`not json`)
 	var buf bytes.Buffer
-	if err := printLogs(&buf, body); err == nil {
+	if err := printLogs(&buf, body, 15*time.Minute); err == nil {
 		t.Fatal("expected error for invalid JSON, got nil")
 	}
 }

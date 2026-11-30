@@ -598,11 +598,14 @@ func TestAgentLogs(t *testing.T) {
 		workload      string
 		tail          bool
 		useID         bool
+		since         string
+		wantWindow    time.Duration
 		listStatus    int
 		logsStatus    int
 		logsBody      string
 		wantErr       bool
 		wantOut       string
+		wantExactOut  string
 		wantWorkload  string
 		wantContainer string
 	}{
@@ -612,7 +615,10 @@ func TestAgentLogs(t *testing.T) {
 		{name: "unknown container rejected locally", workload: "agent/collector", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
 		{name: "with --id skips lookup", useID: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--tail streams SSE", tail: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "empty logs", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantOut: "No logs found", wantWorkload: "my-agent-agent"},
+		{name: "empty logs name the default window", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 15 * time.Minute, wantExactOut: msgNoLogsFound(15*time.Minute) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantExactOut: msgNoLogsFound(2*time.Hour) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--since rejects zero", since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
+		{name: "--since rejects a negative duration", since: "-5m", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
 		{name: "deployment not found", listStatus: http.StatusOK, logsStatus: http.StatusNotFound, logsBody: `{}`, wantErr: true},
 		{name: "--workload by knowledge entry name", workload: "chat-sandbox", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-knowledge-chat-sandbox"},
 		{name: "--workload by full workload name", workload: "my-agent-knowledge-vectors", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-knowledge-vectors"},
@@ -624,7 +630,7 @@ func TestAgentLogs(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			lookupCalled := false
-			var capturedWorkload, capturedContainer string
+			var capturedWorkload, capturedContainer, capturedSince string
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.Contains(r.URL.Path, "/logs/stream") {
 					capturedWorkload = r.URL.Query().Get("workload")
@@ -638,6 +644,7 @@ func TestAgentLogs(t *testing.T) {
 				} else if strings.Contains(r.URL.Path, "/logs") {
 					capturedWorkload = r.URL.Query().Get("workload")
 					capturedContainer = r.URL.Query().Get("container")
+					capturedSince = r.URL.Query().Get("since")
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(tc.logsStatus)
 					fmt.Fprint(w, tc.logsBody)
@@ -658,6 +665,10 @@ func TestAgentLogs(t *testing.T) {
 				setAgentTargetID(t, agentLogsCmd, "dep-abc-123")
 			} else {
 				setAgentTargetName(t, agentLogsCmd, "my-agent")
+			}
+			if tc.since != "" {
+				require.NoError(t, agentLogsCmd.Flags().Set("since", tc.since))
+				t.Cleanup(func() { agentLogsCmd.Flags().Set("since", "15m") }) //nolint:errcheck
 			}
 			if tc.tail {
 				require.NoError(t, agentLogsCmd.Flags().Set("tail", "true"))
@@ -681,7 +692,16 @@ func TestAgentLogs(t *testing.T) {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
-				assert.Contains(t, buf.String(), tc.wantOut)
+				if tc.wantExactOut != "" {
+					assert.Equal(t, tc.wantExactOut, buf.String())
+				} else {
+					assert.Contains(t, buf.String(), tc.wantOut)
+				}
+				if tc.wantWindow != 0 {
+					since, err := time.Parse(time.RFC3339, capturedSince)
+					require.NoError(t, err, "server should receive an RFC3339 since")
+					assert.WithinDuration(t, time.Now().UTC().Add(-tc.wantWindow), since, 5*time.Second)
+				}
 				if tc.wantWorkload != "" {
 					assert.Equal(t, tc.wantWorkload, capturedWorkload, "server should receive resolved workload name")
 				}
