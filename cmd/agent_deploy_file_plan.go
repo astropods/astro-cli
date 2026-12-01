@@ -23,12 +23,14 @@ type deployPlanRow struct {
 }
 
 // deployPlanSizing is one component's sizing, split into table cells. HA is
-// empty for a component without high availability.
+// empty for a component without high availability, and Storage for one
+// without a volume.
 type deployPlanSizing struct {
-	Mode   string
-	CPU    string
-	Memory string
-	HA     string
+	Mode    string
+	CPU     string
+	Memory  string
+	HA      string
+	Storage string
 }
 
 // deployPlanResource is one component under resources. Before is nil for a
@@ -259,6 +261,9 @@ func templateSizing(t deployTemplateResponse, key string) deployPlanSizing {
 		s.Memory = sizeRange(c.Sizing.Min, c.Sizing.Max, func(s *deployTemplateSize) string { return s.Memory })
 	} else if c.Compute != nil {
 		s.CPU, s.Memory = c.Compute.CPU, c.Compute.Memory
+	}
+	if c.Volume != nil && c.Volume.Storage != nil {
+		s.Storage = c.Volume.Storage.Size
 	}
 	if c.HighAvailability != nil && *c.HighAvailability {
 		s.HA = "on"
