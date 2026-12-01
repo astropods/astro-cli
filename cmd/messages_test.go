@@ -62,6 +62,9 @@ func TestFormatLogWindow(t *testing.T) {
 	}{
 		{15 * time.Minute, "15m"},
 		{2 * time.Hour, "2h"},
+		{24 * time.Hour, "1d"},
+		{7 * 24 * time.Hour, "7d"},
+		{36 * time.Hour, "36h"},
 		{90 * time.Minute, "1h30m"},
 		{45 * time.Second, "45s"},
 		{time.Hour + 30*time.Second, "1h0m30s"},
@@ -83,8 +86,10 @@ func TestMsgNoLogsFound(t *testing.T) {
 		{"just under two hours still suggests 2h", 119 * time.Minute, "No logs found in the last 1h59m. Widen the window with --since, for example --since 2h."},
 		{"two hours drops the example", 2 * time.Hour, "No logs found in the last 2h. Widen the window with --since."},
 		{"just under a day still suggests a wider window", 23 * time.Hour, "No logs found in the last 23h. Widen the window with --since."},
-		{"a day stops suggesting a wider window", 24 * time.Hour, "No logs found in the last 24h."},
-		{"a month stops suggesting a wider window", 720 * time.Hour, "No logs found in the last 720h."},
+		{"a day stops suggesting a wider window", 24 * time.Hour, "No logs found in the last 1d."},
+		{"whole days read as days", 7 * 24 * time.Hour, "No logs found in the last 7d."},
+		{"a month stops suggesting a wider window", 720 * time.Hour, "No logs found in the last 30d."},
+		{"a partial day stays in hours", 36 * time.Hour, "No logs found in the last 36h."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

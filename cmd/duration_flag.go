@@ -15,27 +15,37 @@ const maxDurationDays = float64(math.MaxInt64) / float64(24*time.Hour)
 type daysDuration time.Duration
 
 func (d *daysDuration) Set(s string) error {
-	if before, after, found := strings.Cut(s, "d"); found {
-		days, err := strconv.ParseFloat(before, 64)
-		if err != nil || math.IsNaN(days) || math.Abs(days) > maxDurationDays {
+	sign := time.Duration(1)
+	rest := s
+	if strings.HasPrefix(rest, "-") {
+		sign, rest = -1, rest[1:]
+	} else if strings.HasPrefix(rest, "+") {
+		rest = rest[1:]
+	}
+
+	days, remainder, hasDays := strings.Cut(rest, "d")
+	if !hasDays {
+		parsed, err := time.ParseDuration(s)
+		if err != nil {
 			return errInvalidDuration(s)
-		}
-		parsed := time.Duration(days * float64(24*time.Hour))
-		if after != "" {
-			rest, err := time.ParseDuration(after)
-			if err != nil {
-				return errInvalidDuration(s)
-			}
-			parsed += rest
 		}
 		*d = daysDuration(parsed)
 		return nil
 	}
-	parsed, err := time.ParseDuration(s)
-	if err != nil {
+
+	count, err := strconv.ParseFloat(days, 64)
+	if err != nil || math.IsNaN(count) || count < 0 || count > maxDurationDays || strings.HasPrefix(remainder, "+") || strings.HasPrefix(remainder, "-") {
 		return errInvalidDuration(s)
 	}
-	*d = daysDuration(parsed)
+	total := time.Duration(count * float64(24*time.Hour))
+	if remainder != "" {
+		extra, err := time.ParseDuration(remainder)
+		if err != nil || extra > math.MaxInt64-total {
+			return errInvalidDuration(s)
+		}
+		total += extra
+	}
+	*d = daysDuration(sign * total)
 	return nil
 }
 

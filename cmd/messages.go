@@ -1724,8 +1724,11 @@ func msgNoLogsFound(window time.Duration) string {
 	return fmt.Sprintf("No logs found in the last %s. Widen the window with --since, for example --since 2h.", formatLogWindow(window))
 }
 
-// formatLogWindow drops the zero units Duration.String adds ("15m0s" becomes "15m").
+// formatLogWindow drops the zero units Duration.String adds ("15m0s" becomes "15m") and writes whole days as days.
 func formatLogWindow(window time.Duration) string {
+	if window >= 24*time.Hour && window%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd", window/(24*time.Hour))
+	}
 	s := window.String()
 	if strings.HasSuffix(s, "m0s") {
 		s = strings.TrimSuffix(s, "0s")
