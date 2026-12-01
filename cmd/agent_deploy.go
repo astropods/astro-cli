@@ -26,15 +26,16 @@ type deployTemplateRequest struct {
 	Build        string `json:"build,omitempty"`
 	DeploymentID string `json:"deployment_id,omitempty"`
 	// The URL account is the blueprint's publisher; this is where the agent runs.
-	TargetAccount string                    `json:"target_account,omitempty"`
-	Interfaces    *deployTemplateInterfaces `json:"interfaces,omitempty"`
-	Variables     map[string]deployVarInput `json:"variables,omitempty"`
-	Schedules     map[string]string         `json:"schedules,omitempty"`
-	Models        map[string]string         `json:"models,omitempty"`
-	Bindings      *deployspec.Bindings      `json:"bindings,omitempty"`
-	Provisioning  *deployspec.Provisioning  `json:"provisioning,omitempty"`
-	Finalize      bool                      `json:"finalize,omitempty"`
-	ClusterID     string                    `json:"cluster_id,omitempty"`
+	TargetAccount string                               `json:"target_account,omitempty"`
+	Interfaces    *deployTemplateInterfaces            `json:"interfaces,omitempty"`
+	Variables     map[string]deployVarInput            `json:"variables,omitempty"`
+	Schedules     map[string]string                    `json:"schedules,omitempty"`
+	Ingestion     map[string]deployspec.IngestionInput `json:"ingestion,omitempty"`
+	Models        map[string]string                    `json:"models,omitempty"`
+	Bindings      *deployspec.Bindings                 `json:"bindings,omitempty"`
+	Provisioning  *deployspec.Provisioning             `json:"provisioning,omitempty"`
+	Finalize      bool                                 `json:"finalize,omitempty"`
+	ClusterID     string                               `json:"cluster_id,omitempty"`
 }
 
 type deployTemplateInterfaces struct {
@@ -58,10 +59,11 @@ type deployTemplateValidation struct {
 }
 
 type deployTemplateResponse struct {
-	Template   json.RawMessage          `json:"template"`
-	Validation deployTemplateValidation `json:"validation"`
-	Signature  string                   `json:"signature,omitempty"`
-	Schedules  map[string]string        `json:"schedules,omitempty"`
+	Template   json.RawMessage                      `json:"template"`
+	Validation deployTemplateValidation             `json:"validation"`
+	Signature  string                               `json:"signature,omitempty"`
+	Schedules  map[string]string                    `json:"schedules,omitempty"`
+	Ingestion  map[string]deployspec.IngestionInput `json:"ingestion,omitempty"`
 	Variables  map[string]struct {
 		Secret bool `json:"secret,omitempty"`
 	} `json:"variables,omitempty"`
