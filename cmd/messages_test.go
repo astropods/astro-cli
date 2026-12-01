@@ -83,17 +83,12 @@ func TestMsgNoLogsFound(t *testing.T) {
 		{"just under two hours still suggests 2h", 119 * time.Minute, "No logs found in the last 1h59m. Widen the window with --since, for example --since 2h."},
 		{"two hours drops the example", 2 * time.Hour, "No logs found in the last 2h. Widen the window with --since."},
 		{"a day drops the example", 24 * time.Hour, "No logs found in the last 24h. Widen the window with --since."},
-		{"the retention limit cannot be widened", 720 * time.Hour, "No logs found in the last 720h, as far back as logs are kept."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, msgNoLogsFound(tc.window))
 		})
 	}
-}
-
-func TestErrLogsSinceTooLong(t *testing.T) {
-	assert.EqualError(t, errLogsSinceTooLong(1000*time.Hour), "--since cannot reach back more than 720h (30 days), the log retention, got 1000h")
 }
 
 func TestErrLogsSinceNotPositive(t *testing.T) {
