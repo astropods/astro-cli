@@ -167,7 +167,7 @@ func deployFileTemplateRequest(entry deployspec.Environment) deployTemplateReque
 	req := deployTemplateRequest{
 		ClusterID:    tr.ClusterID,
 		Schedules:    tr.Schedules,
-		Jobs:         tr.Jobs,
+		Ingestion:    tr.Ingestion,
 		Models:       tr.Models,
 		Bindings:     tr.Bindings,
 		Provisioning: tr.Provisioning,

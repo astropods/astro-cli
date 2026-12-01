@@ -107,24 +107,24 @@ func buildDeployPlan(entry deployspec.Environment, stored *deployTemplateRespons
 	} else {
 		plan.Kept = append(plan.Kept, "variables")
 	}
-	if len(entry.Schedules) > 0 || len(entry.Jobs) > 0 {
+	if len(entry.Schedules) > 0 || len(entry.Ingestion) > 0 {
 		for _, name := range sortedKeys(entry.Schedules) {
 			add("Schedule", name, func(t deployTemplateResponse) string { return t.Schedules[name] })
 		}
-		for _, name := range sortedKeys(entry.Jobs) {
-			job := entry.Jobs[name]
-			if job.Schedule != "" {
+		for _, name := range sortedKeys(entry.Ingestion) {
+			ing := entry.Ingestion[name]
+			if ing.Schedule != "" {
 				add("Schedule", name, func(t deployTemplateResponse) string { return t.Schedules[name] })
 			}
-			if job.Overlap != "" {
-				add("Overlap", name, func(t deployTemplateResponse) string { return t.Jobs[name].Overlap })
+			if ing.Overlap != "" {
+				add("Overlap", name, func(t deployTemplateResponse) string { return t.Ingestion[name].Overlap })
 			}
-			if job.Timeout != "" {
-				add("Timeout", name, func(t deployTemplateResponse) string { return t.Jobs[name].Timeout })
+			if ing.Timeout != "" {
+				add("Timeout", name, func(t deployTemplateResponse) string { return t.Ingestion[name].Timeout })
 			}
 		}
 	} else {
-		plan.Kept = append(plan.Kept, "jobs")
+		plan.Kept = append(plan.Kept, "ingestion")
 	}
 	if len(entry.Knowledge) > 0 {
 		for _, name := range sortedKeys(entry.Knowledge) {

@@ -83,7 +83,7 @@ func TestBuildDeployPlanListsWhatTheFileLeavesOut(t *testing.T) {
 
 	assert.Empty(t, plan.Rows)
 	assert.Empty(t, plan.Resources)
-	assert.Equal(t, []string{"cluster", "models", "interfaces", "public", "variables", "jobs", "knowledge bindings", "resources"}, plan.Kept)
+	assert.Equal(t, []string{"cluster", "models", "interfaces", "public", "variables", "ingestion", "knowledge bindings", "resources"}, plan.Kept)
 }
 
 func TestBuildDeployPlanReportsANewerBuild(t *testing.T) {
@@ -223,24 +223,24 @@ func TestResourceNameUsesTheGroupOnlyWhenNamesCollide(t *testing.T) {
 	assert.Equal(t, "models.default", resourceName("models.default", keys), "two entries named default need their group to tell them apart")
 }
 
-func TestBuildDeployPlanComparesEachJobFieldTheFileSets(t *testing.T) {
+func TestBuildDeployPlanComparesEachIngestionFieldTheFileSets(t *testing.T) {
 	stored := planTemplate(t, `{
 		"template": {"source": {"build": "2f1c4341"}},
 		"schedules": {"nightly": "0 3 * * *"},
-		"jobs": {"nightly": {"schedule": "0 3 * * *", "overlap": "skip", "timeout": "6h"}}
+		"ingestion": {"nightly": {"schedule": "0 3 * * *", "overlap": "skip", "timeout": "6h"}}
 	}`)
 	proposed := planTemplate(t, `{
 		"template": {"source": {"build": "2f1c4341"}},
 		"schedules": {"nightly": "0 4 * * *"},
-		"jobs": {"nightly": {"schedule": "0 4 * * *", "overlap": "replace", "timeout": "6h"}}
+		"ingestion": {"nightly": {"schedule": "0 4 * * *", "overlap": "replace", "timeout": "6h"}}
 	}`)
-	entry := planEntry(t, "    jobs:\n      nightly: { schedule: \"0 4 * * *\", overlap: replace }\n")
+	entry := planEntry(t, "    ingestion:\n      nightly: { schedule: \"0 4 * * *\", overlap: replace }\n")
 
 	plan := buildDeployPlan(entry, &stored, proposed, false, "2f1c4341")
 
 	assert.Equal(t, []deployPlanRow{
 		{Label: "Schedule", Key: "nightly", Before: "0 3 * * *", After: "0 4 * * *"},
 		{Label: "Overlap", Key: "nightly", Before: "skip", After: "replace"},
-	}, plan.Rows, "only the job fields the file sets get a row; the timeout it leaves out is kept")
-	assert.NotContains(t, plan.Kept, "jobs")
+	}, plan.Rows, "only the ingestion fields the file sets get a row; the timeout it leaves out is kept")
+	assert.NotContains(t, plan.Kept, "ingestion")
 }
