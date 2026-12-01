@@ -200,19 +200,22 @@ func runEvalConfigure(cmd *cobra.Command, _ []string) error {
 	}
 
 	if autoAddWrite != nil {
-		if err := callEvalSettings(cmd, at, verbose, dep, autoAddWrite.method, autoAddWrite.url, autoAddWrite.body, &autoAdd); err != nil {
+		var saved datasetAutoAddSettings
+		if err := callEvalSettings(cmd, at, verbose, dep, autoAddWrite.method, autoAddWrite.url, autoAddWrite.body, &saved); err != nil {
 			return err
 		}
+		autoAdd = saved
 	}
 	if autoRunWrite != nil {
-		runsToday := autoRun.RunsToday
-		if err := callEvalSettings(cmd, at, verbose, dep, autoRunWrite.method, autoRunWrite.url, autoRunWrite.body, &autoRun); err != nil {
+		var saved evalAutoRunSettings
+		if err := callEvalSettings(cmd, at, verbose, dep, autoRunWrite.method, autoRunWrite.url, autoRunWrite.body, &saved); err != nil {
 			if autoAddWrite != nil {
 				return errEvalConfigureAutoRunNotSaved(deploymentLabel(dep), err)
 			}
 			return err
 		}
-		autoRun.RunsToday = runsToday
+		saved.RunsToday = autoRun.RunsToday
+		autoRun = saved
 	}
 	combined := evalSettings{datasetAutoAddSettings: autoAdd, AutoRun: autoRun}
 
