@@ -1717,6 +1717,9 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 // msgNoLogsFound names the window searched, so a quiet agent reads differently
 // from logs that are broken.
 func msgNoLogsFound(window time.Duration) string {
+	if window >= agentLogsMaxWindow {
+		return fmt.Sprintf("No logs found in the last %s, as far back as logs are kept.", formatLogWindow(window))
+	}
 	if window >= 2*time.Hour {
 		return fmt.Sprintf("No logs found in the last %s. Widen the window with --since.", formatLogWindow(window))
 	}
@@ -1738,6 +1741,12 @@ func formatLogWindow(window time.Duration) string {
 // errLogsSinceNotPositive rejects a window that reaches back no time at all.
 func errLogsSinceNotPositive(since time.Duration) error {
 	return fmt.Errorf("--since must be a positive duration, got %s", since)
+}
+
+// errLogsSinceTooLong rejects a window past the log retention, which the server
+// would otherwise fail without saying why.
+func errLogsSinceTooLong(since time.Duration) error {
+	return fmt.Errorf("--since cannot reach back more than %s (30 days), the log retention, got %s", formatLogWindow(agentLogsMaxWindow), formatLogWindow(since))
 }
 
 // errLogsSinceWithTail rejects a window on a stream, which has no history to read.
