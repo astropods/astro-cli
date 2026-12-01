@@ -318,6 +318,103 @@ func TestEvalConfigureAutoRun(t *testing.T) {
 	}
 }
 
+func TestEvalConfigureChangesAutoAddAndAutoRunTogether(t *testing.T) {
+	dep := map[string]any{
+		"id": "dep-abc-123", "name": "coach", "display_name": "coach-dev",
+		"build_id": "abc12345", "namespace": "astro-testaccount", "status": "active", "created_at": "2026-05-28T10:00:00Z",
+	}
+	listPayload := map[string]any{"deployments": []any{dep}, "count": 1}
+	const autoAddPath = "/api/v1/agents/testaccount/coach/evaluations/dataset-auto-add"
+	const autoRunPath = "/api/v1/agents/testaccount/coach/evaluations/auto-run"
+	const query = "?deployment_id=dep-abc-123"
+	savedAutoAdd := datasetAutoAddSettings{Enabled: true, MinConfidence: 0.8}
+
+	cases := []struct {
+		name          string
+		flags         map[string]string
+		autoRunStatus int
+		autoRunBody   any
+		wantRequests  []string
+		wantErr       string
+		wantOut       []string
+	}{
+		{name: "both settings are saved and printed",
+			flags:         map[string]string{"auto-add": "on", "auto-add-min-confidence": "0.8", "auto-run": "on", "auto-run-sample-rate": "0.1"},
+			autoRunStatus: http.StatusOK,
+			autoRunBody:   evalAutoRunSettings{Enabled: true, SampleRate: 0.1, MaxRunsPerDay: evalAutoRunDefaultDailyCap},
+			wantRequests:  []string{"GET " + autoAddPath + query, "PUT " + autoAddPath, "GET " + autoRunPath + query, "PUT " + autoRunPath},
+			wantOut:       []string{"Auto-add to dataset\n    Status:                   on\n", "Auto-run AI judge\n    Status:                   on\n"}},
+		{name: "an auto-run server error says auto-add was already saved",
+			flags:         map[string]string{"auto-add": "on", "auto-run": "on", "auto-run-sample-rate": "0.1"},
+			autoRunStatus: http.StatusBadRequest,
+			autoRunBody:   map[string]any{"error": "sample_rate must be greater than 0 and at most 1"},
+			wantRequests:  []string{"GET " + autoAddPath + query, "PUT " + autoAddPath, "GET " + autoRunPath + query, "PUT " + autoRunPath},
+			wantErr: errEvalConfigureAutoRunNotSaved("coach-dev",
+				errEvalConfigureInvalid("sample_rate must be greater than 0 and at most 1")).Error()},
+		{name: "an auto-run flag rejected after auto-add is saved says auto-add was saved",
+			flags:        map[string]string{"auto-add": "on", "auto-run": "on"},
+			wantRequests: []string{"GET " + autoAddPath + query, "PUT " + autoAddPath, "GET " + autoRunPath + query},
+			wantErr: errEvalConfigureAutoRunNotSaved("coach-dev",
+				errEvalConfigureAutoRunNeedsSampleRate("coach-dev")).Error()},
+		{name: "an auto-run error without an auto-add change is reported as is",
+			flags:         map[string]string{"auto-run": "on", "auto-run-sample-rate": "0.1"},
+			autoRunStatus: http.StatusBadRequest,
+			autoRunBody:   map[string]any{"error": "sample_rate must be greater than 0 and at most 1"},
+			wantRequests:  []string{"GET " + autoAddPath + query, "GET " + autoRunPath + query, "PUT " + autoRunPath},
+			wantErr:       errEvalConfigureInvalid("sample_rate must be greater than 0 and at most 1").Error()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests []string
+			setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				isAutoAdd := strings.HasSuffix(r.URL.Path, "/dataset-auto-add")
+				isAutoRun := strings.HasSuffix(r.URL.Path, "/auto-run")
+				if !isAutoAdd && !isAutoRun {
+					jsonHandler(http.StatusOK, listPayload)(w, r)
+					return
+				}
+				request := r.Method + " " + r.URL.Path
+				if r.URL.RawQuery != "" {
+					request += "?" + r.URL.RawQuery
+				}
+				requests = append(requests, request)
+				switch {
+				case isAutoAdd && r.Method == http.MethodGet:
+					jsonHandler(http.StatusOK, datasetAutoAddSettings{MinConfidence: 0.9})(w, r)
+				case isAutoAdd:
+					jsonHandler(http.StatusOK, savedAutoAdd)(w, r)
+				case r.Method == http.MethodGet:
+					jsonHandler(http.StatusOK, evalAutoRunSettings{})(w, r)
+				default:
+					jsonHandler(tc.autoRunStatus, tc.autoRunBody)(w, r)
+				}
+			}))
+			evalServerURLOverride = agentServerURLOverride
+			t.Cleanup(func() { evalServerURLOverride = "" })
+
+			setAgentTargetName(t, evalConfigureCmd, "coach")
+			for name, value := range tc.flags {
+				setEvalConfigureFlag(t, name, value)
+			}
+			buf := &bytes.Buffer{}
+			evalConfigureCmd.SetOut(buf)
+			evalConfigureCmd.SetContext(context.Background())
+
+			err := runEvalConfigure(evalConfigureCmd, nil)
+
+			assert.Equal(t, tc.wantRequests, requests, "settings requests in order")
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			for _, line := range tc.wantOut {
+				assert.Contains(t, buf.String(), line)
+			}
+		})
+	}
+}
+
 func TestEvalConfigureRejectsInvalidFlagsBeforeCallingTheServer(t *testing.T) {
 	cases := []struct {
 		name    string

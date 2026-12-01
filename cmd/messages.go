@@ -584,6 +584,10 @@ func errEvalConfigureAutoRunIsOff(target string) error {
 	return fmt.Errorf("auto-run is off for %s; add --auto-run on to turn it on with these settings", target)
 }
 
+func errEvalConfigureAutoRunNotSaved(target string, err error) error {
+	return fmt.Errorf("auto-add was saved for %s, but auto-run was not: %w", target, err)
+}
+
 func errEvalConfigureAutoRunNeedsSampleRate(target string) error {
 	return fmt.Errorf("auto-run has no sample rate for %s yet; add --auto-run-sample-rate, for example 0.1", target)
 }

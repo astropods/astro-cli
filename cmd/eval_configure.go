@@ -182,6 +182,9 @@ func runEvalConfigure(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	autoRun, err := applyEvalAutoRun(cmd, at, verbose, dep, changes)
+	if err != nil && changes.autoAddChanged() {
+		return errEvalConfigureAutoRunNotSaved(deploymentLabel(dep), err)
+	}
 	if err != nil {
 		return err
 	}
