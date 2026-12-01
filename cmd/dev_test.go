@@ -507,3 +507,37 @@ func TestDevJobFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadProjectSpec(t *testing.T) {
+	const base = "spec: blueprint/v1\nname: demo\nmeta: {}\nagent:\n  image: demo:latest\n"
+	cases := []struct {
+		name    string
+		spec    string
+		wantErr error
+		wantOut string
+	}{
+		{name: "valid spec loads", spec: base},
+		{name: "unknown top-level field fails the schema check", spec: base + "bogus: 1\n", wantErr: errSpecValidationFailed(), wantOut: "bogus"},
+		{name: "unknown agent field fails the schema check", spec: base + "  bogus: 1\n", wantErr: errSpecValidationFailed(), wantOut: "bogus"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeSpecFile(t, tc.spec)
+
+			var (
+				parsed *spec.AstroSpec
+				err    error
+			)
+			out := captureStdout(t, func() { parsed, err = loadProjectSpec(path) })
+
+			if tc.wantErr != nil {
+				require.EqualError(t, err, tc.wantErr.Error())
+				assert.Contains(t, out, tc.wantOut)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "demo", parsed.Name)
+			assert.Empty(t, out, "a valid spec prints nothing")
+		})
+	}
+}

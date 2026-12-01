@@ -34,8 +34,27 @@ func runValidate(specPath string) error {
 
 // validateSpecFile runs strict validation (YAML parse + JSON schema + semantic)
 // on the spec at specPath. On failure, error details are printed to stdout and
-// a non-nil error is returned. On success, returns the parsed *spec.AstroSpec.
+// a non-nil error is returned. On success, prints any deprecation notices and
+// returns the parsed *spec.AstroSpec.
 func validateSpecFile(specPath string) (*spec.AstroSpec, error) {
+	parsed, err := checkSpecFile(specPath)
+	if err != nil {
+		return nil, err
+	}
+
+	// Non-fatal deprecation notices.
+	if parsed != nil {
+		for _, w := range spec.DeprecationWarnings(parsed) {
+			fmt.Printf("  %s⚠%s %s\n", colorYellow, colorReset, w)
+		}
+	}
+
+	return parsed, nil
+}
+
+// checkSpecFile is validateSpecFile without the deprecation notices, for
+// commands that print their own.
+func checkSpecFile(specPath string) (*spec.AstroSpec, error) {
 	data, err := os.ReadFile(specPath) //nolint:gosec
 	if err != nil {
 		return nil, fmt.Errorf("cannot read %s: %w", filepath.Base(specPath), err)
@@ -47,7 +66,7 @@ func validateSpecFile(specPath string) (*spec.AstroSpec, error) {
 	var raw interface{}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		fmt.Printf("%s✗%s YAML syntax error: %v\n\n", colorRed, colorReset, err)
-		return nil, fmt.Errorf("validation failed")
+		return nil, errSpecValidationFailed()
 	}
 
 	var rootNode yaml.Node
@@ -74,14 +93,7 @@ func validateSpecFile(specPath string) (*spec.AstroSpec, error) {
 			printValidationError(e, lines, filepath.Base(specPath))
 		}
 		fmt.Printf("%s%d error(s) found%s\n\n", colorRed, len(errs), colorReset)
-		return nil, fmt.Errorf("validation failed")
-	}
-
-	// Non-fatal deprecation notices.
-	if parsed != nil {
-		for _, w := range spec.DeprecationWarnings(parsed) {
-			fmt.Printf("  %s⚠%s %s\n", colorYellow, colorReset, w)
-		}
+		return nil, errSpecValidationFailed()
 	}
 
 	return parsed, nil

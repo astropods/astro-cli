@@ -68,7 +68,7 @@ var devTriggerCmd = &cobra.Command{
 	Short: "Run a job now",
 	Long: `Run a job now, without waiting for its explicit trigger.
 
-Omit the job name to list the available jobs for this project.`,
+Omit the job name to list the available jobs for this project. Like 'start', it stops if astropods.yml fails validation.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runDevTrigger,
 }
@@ -81,6 +81,9 @@ func init() {
 	devCmd.AddCommand(devTriggerCmd)
 
 	devStartCmd.Long = `Start the local development environment with Docker containers.
+
+First checks astropods.yml the way 'ast spec validate' does, and stops if it
+finds errors.
 
 By default, tails the agent service's logs in the foreground and stops
 containers on Ctrl+C. A job (ingestion container) that runs while the agent is
@@ -311,6 +314,13 @@ func exportEnv(vars map[string]string) error {
 	return nil
 }
 
+// loadProjectSpec reads the spec for the commands that run the project. It runs
+// the same checks as push, so a spec that runs locally does not fail on the
+// first push.
+func loadProjectSpec(specPath string) (*spec.AstroSpec, error) {
+	return checkSpecFile(specPath)
+}
+
 func runDevStart(cmd *cobra.Command, args []string) error {
 	rebuild := flagBool(cmd, "rebuild")
 	noPull := flagBool(cmd, "no-pull")
@@ -343,9 +353,9 @@ func runDevStart(cmd *cobra.Command, args []string) error {
 	fmt.Printf("%s→%s Loading spec: %s\n", colorCyan, colorReset, filepath.Base(specPath))
 
 	// Parse Astro spec
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := loadProjectSpec(specPath)
 	if err != nil {
-		return fmt.Errorf("failed to parse spec: %w", err)
+		return err
 	}
 	warnDeprecatedMetaFields(specPath, workingDir)
 	for _, w := range spec.DeprecationWarnings(astroSpec) {
@@ -656,9 +666,9 @@ func runDevTrigger(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := loadProjectSpec(specPath)
 	if err != nil {
-		return fmt.Errorf("failed to parse spec: %w", err)
+		return err
 	}
 
 	// No name given — list available jobs and exit
