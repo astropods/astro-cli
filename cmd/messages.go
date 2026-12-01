@@ -1715,6 +1715,9 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 }
 
 func msgNoLogsFound(window time.Duration) string {
+	if window >= 24*time.Hour {
+		return fmt.Sprintf("No logs found in the last %s.", formatLogWindow(window))
+	}
 	if window >= 2*time.Hour {
 		return fmt.Sprintf("No logs found in the last %s. Widen the window with --since.", formatLogWindow(window))
 	}
