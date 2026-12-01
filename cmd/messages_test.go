@@ -82,7 +82,9 @@ func TestMsgNoLogsFound(t *testing.T) {
 		{"default window suggests a wider one", 15 * time.Minute, "No logs found in the last 15m. Widen the window with --since, for example --since 2h."},
 		{"just under two hours still suggests 2h", 119 * time.Minute, "No logs found in the last 1h59m. Widen the window with --since, for example --since 2h."},
 		{"two hours drops the example", 2 * time.Hour, "No logs found in the last 2h. Widen the window with --since."},
-		{"a day drops the example", 24 * time.Hour, "No logs found in the last 24h. Widen the window with --since."},
+		{"just under a day still suggests a wider window", 23 * time.Hour, "No logs found in the last 23h. Widen the window with --since."},
+		{"a day stops suggesting a wider window", 24 * time.Hour, "No logs found in the last 24h."},
+		{"a month stops suggesting a wider window", 720 * time.Hour, "No logs found in the last 720h."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
