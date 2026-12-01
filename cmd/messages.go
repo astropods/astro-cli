@@ -1740,7 +1740,7 @@ func formatLogWindow(window time.Duration) string {
 
 // errLogsSinceNotPositive rejects a window that reaches back no time at all.
 func errLogsSinceNotPositive(since time.Duration) error {
-	return fmt.Errorf("--since must be a positive duration, got %s", since)
+	return fmt.Errorf("--since must be a positive duration, got %s", formatLogWindow(since))
 }
 
 // errLogsSinceTooLong rejects a window past the log retention, which the server

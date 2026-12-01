@@ -95,3 +95,18 @@ func TestMsgNoLogsFound(t *testing.T) {
 func TestErrLogsSinceTooLong(t *testing.T) {
 	assert.EqualError(t, errLogsSinceTooLong(1000*time.Hour), "--since cannot reach back more than 720h (30 days), the log retention, got 1000h")
 }
+
+func TestErrLogsSinceNotPositive(t *testing.T) {
+	cases := []struct {
+		since time.Duration
+		want  string
+	}{
+		{0, "--since must be a positive duration, got 0s"},
+		{-5 * time.Minute, "--since must be a positive duration, got -5m"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			assert.EqualError(t, errLogsSinceNotPositive(tc.since), tc.want)
+		})
+	}
+}
