@@ -7,8 +7,9 @@ import (
 	"time"
 )
 
-// maxDurationDays keeps a day count inside what time.Duration can hold.
-const maxDurationDays = float64(math.MaxInt64) / float64(24*time.Hour)
+// maxDurationDays is a bound well inside time.Duration (about 106,751 days), so
+// a day count never reaches the float-to-int conversion edge.
+const maxDurationDays = 100000
 
 // daysDuration is a duration flag that also accepts days ("7d", "1d12h"), which
 // time.ParseDuration does not. A day is 24 hours.
