@@ -311,23 +311,22 @@ func evalConfigureError(status int, err error, dep *agentDeployment) error {
 func writeEvalSettings(cmd *cobra.Command, dep *agentDeployment, settings evalSettings) {
 	w := cmd.OutOrStdout()
 	dim := color.New(color.Faint)
-	dim.Fprintf(w, "Evaluation settings for %s\n", deploymentLabel(dep)) //nolint:errcheck,gosec
+	dim.Fprintf(w, "Evaluation settings for %s\n", deploymentLabel(dep))          //nolint:errcheck,gosec
+	fmt.Fprintln(w, "\n  Auto-add to dataset")                                    //nolint:errcheck,gosec
+	fmt.Fprintf(w, "    Status:                   %s\n", onOff(settings.Enabled)) //nolint:errcheck,gosec
 	if settings.Enabled {
-		fmt.Fprintln(w, "  Auto-add to dataset:      on")                                         //nolint:errcheck,gosec
-		fmt.Fprintf(w, "  Minimum confidence:       %s\n", formatPercent(settings.MinConfidence)) //nolint:errcheck,gosec
-		fmt.Fprintf(w, "  Update on re-evaluation:  %s\n", onOff(settings.UpdateOnReevaluation))  //nolint:errcheck,gosec
-	} else {
-		fmt.Fprintln(w, "  Auto-add to dataset:      off") //nolint:errcheck,gosec
+		fmt.Fprintf(w, "    Minimum confidence:       %s\n", formatPercent(settings.MinConfidence)) //nolint:errcheck,gosec
+		fmt.Fprintf(w, "    Update on re-evaluation:  %s\n", onOff(settings.UpdateOnReevaluation))  //nolint:errcheck,gosec
 	}
 	autoRun := settings.AutoRun
+	fmt.Fprintln(w, "\n  Auto-run AI judge")                                     //nolint:errcheck,gosec
+	fmt.Fprintf(w, "    Status:                   %s\n", onOff(autoRun.Enabled)) //nolint:errcheck,gosec
 	if !autoRun.Enabled {
-		fmt.Fprintln(w, "  Auto-run AI judge:        off") //nolint:errcheck,gosec
 		return
 	}
-	fmt.Fprintln(w, "  Auto-run AI judge:        on")                                     //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Sample rate:              %s\n", formatPercent(autoRun.SampleRate)) //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Daily cap:                %d runs\n", autoRun.MaxRunsPerDay)        //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Runs today:               %d\n", autoRun.RunsToday)                 //nolint:errcheck,gosec
+	fmt.Fprintf(w, "    Sample rate:              %s\n", formatPercent(autoRun.SampleRate)) //nolint:errcheck,gosec
+	fmt.Fprintf(w, "    Daily cap:                %d runs\n", autoRun.MaxRunsPerDay)        //nolint:errcheck,gosec
+	fmt.Fprintf(w, "    Runs today:               %d\n", autoRun.RunsToday)                 //nolint:errcheck,gosec
 }
 
 func formatPercent(v float64) string {
