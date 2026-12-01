@@ -177,18 +177,44 @@ func runEvalConfigure(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	settings, err := applyDatasetAutoAdd(cmd, at, verbose, dep, changes)
+	autoAddPath := evalSettingsPath(at, dep, "dataset-auto-add")
+	autoRunPath := evalSettingsPath(at, dep, "auto-run")
+	query := "?" + url.Values{"deployment_id": {dep.ID}}.Encode()
+
+	var autoAdd datasetAutoAddSettings
+	if err := callEvalSettings(cmd, at, verbose, dep, http.MethodGet, autoAddPath+query, nil, &autoAdd); err != nil {
+		return err
+	}
+	var autoRun evalAutoRunSettings
+	if err := callEvalSettings(cmd, at, verbose, dep, http.MethodGet, autoRunPath+query, nil, &autoRun); err != nil {
+		return err
+	}
+
+	autoAddWrite, err := planDatasetAutoAdd(dep, autoAdd, changes, autoAddPath, query)
 	if err != nil {
 		return err
 	}
-	autoRun, err := applyEvalAutoRun(cmd, at, verbose, dep, changes)
-	if err != nil && changes.autoAddChanged() {
-		return errEvalConfigureAutoRunNotSaved(deploymentLabel(dep), err)
-	}
+	autoRunWrite, err := planEvalAutoRun(dep, autoRun, changes, autoRunPath, query)
 	if err != nil {
 		return err
 	}
-	combined := evalSettings{datasetAutoAddSettings: settings, AutoRun: autoRun}
+
+	if autoAddWrite != nil {
+		if err := callEvalSettings(cmd, at, verbose, dep, autoAddWrite.method, autoAddWrite.url, autoAddWrite.body, &autoAdd); err != nil {
+			return err
+		}
+	}
+	if autoRunWrite != nil {
+		runsToday := autoRun.RunsToday
+		if err := callEvalSettings(cmd, at, verbose, dep, autoRunWrite.method, autoRunWrite.url, autoRunWrite.body, &autoRun); err != nil {
+			if autoAddWrite != nil {
+				return errEvalConfigureAutoRunNotSaved(deploymentLabel(dep), err)
+			}
+			return err
+		}
+		autoRun.RunsToday = runsToday
+	}
+	combined := evalSettings{datasetAutoAddSettings: autoAdd, AutoRun: autoRun}
 
 	w := cmd.OutOrStdout()
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
@@ -198,80 +224,69 @@ func runEvalConfigure(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func applyDatasetAutoAdd(
-	cmd *cobra.Command, at AccountToken, verbose bool, dep *agentDeployment, changes evalConfigureChanges,
-) (datasetAutoAddSettings, error) {
-	path := apiPath(evalBaseURL(), at.Account, "agents", dep.Name, "evaluations", "dataset-auto-add")
-	query := "?" + url.Values{"deployment_id": {dep.ID}}.Encode()
-
-	var settings datasetAutoAddSettings
-	status, err := apiCall(cmd.Context(), http.MethodGet, path+query, nil, at.Token, verbose, &settings)
-	if err := evalConfigureError(status, err, dep); err != nil {
-		return settings, err
-	}
-
-	switch {
-	case !changes.autoAddChanged():
-	case changes.autoAdd == "off" && !settings.Enabled:
-	case changes.autoAdd == "off":
-		status, err = apiCall(cmd.Context(), http.MethodDelete, path+query, nil, at.Token, verbose, &settings)
-		if err := evalConfigureError(status, err, dep); err != nil {
-			return settings, err
-		}
-	default:
-		if !settings.Enabled && changes.autoAdd != "on" {
-			return settings, errEvalConfigureAutoAddIsOff(deploymentLabel(dep))
-		}
-		body := map[string]any{
-			"deployment_id":          dep.ID,
-			"min_confidence":         settings.MinConfidence,
-			"update_on_reevaluation": settings.UpdateOnReevaluation,
-		}
-		if changes.minConfidence != nil {
-			body["min_confidence"] = *changes.minConfidence
-		}
-		if changes.updateOnReevaluation != nil {
-			body["update_on_reevaluation"] = *changes.updateOnReevaluation
-		}
-		status, err = apiCall(cmd.Context(), http.MethodPut, path, body, at.Token, verbose, &settings)
-		if err := evalConfigureError(status, err, dep); err != nil {
-			return settings, err
-		}
-	}
-	return settings, nil
+type evalSettingsWrite struct {
+	method string
+	url    string
+	body   any
 }
 
-func applyEvalAutoRun(
-	cmd *cobra.Command, at AccountToken, verbose bool, dep *agentDeployment, changes evalConfigureChanges,
-) (evalAutoRunSettings, error) {
-	path := apiPath(evalBaseURL(), at.Account, "agents", dep.Name, "evaluations", "auto-run")
-	query := "?" + url.Values{"deployment_id": {dep.ID}}.Encode()
+func evalSettingsPath(at AccountToken, dep *agentDeployment, setting string) string {
+	return apiPath(evalBaseURL(), at.Account, "agents", dep.Name, "evaluations", setting)
+}
 
-	var settings evalAutoRunSettings
-	status, err := apiCall(cmd.Context(), http.MethodGet, path+query, nil, at.Token, verbose, &settings)
-	if err := evalConfigureError(status, err, dep); err != nil {
-		return settings, err
+func callEvalSettings(
+	cmd *cobra.Command, at AccountToken, verbose bool, dep *agentDeployment, method, u string, body, dest any,
+) error {
+	status, err := apiCall(cmd.Context(), method, u, body, at.Token, verbose, dest)
+	return evalConfigureError(status, err, dep)
+}
+
+func planDatasetAutoAdd(
+	dep *agentDeployment, current datasetAutoAddSettings, changes evalConfigureChanges, path, query string,
+) (*evalSettingsWrite, error) {
+	switch {
+	case !changes.autoAddChanged():
+		return nil, nil
+	case changes.autoAdd == "off" && !current.Enabled:
+		return nil, nil
+	case changes.autoAdd == "off":
+		return &evalSettingsWrite{method: http.MethodDelete, url: path + query}, nil
 	}
-	runsToday := settings.RunsToday
 
+	if !current.Enabled && changes.autoAdd != "on" {
+		return nil, errEvalConfigureAutoAddIsOff(deploymentLabel(dep))
+	}
+	body := map[string]any{
+		"deployment_id":          dep.ID,
+		"min_confidence":         current.MinConfidence,
+		"update_on_reevaluation": current.UpdateOnReevaluation,
+	}
+	if changes.minConfidence != nil {
+		body["min_confidence"] = *changes.minConfidence
+	}
+	if changes.updateOnReevaluation != nil {
+		body["update_on_reevaluation"] = *changes.updateOnReevaluation
+	}
+	return &evalSettingsWrite{method: http.MethodPut, url: path, body: body}, nil
+}
+
+func planEvalAutoRun(
+	dep *agentDeployment, current evalAutoRunSettings, changes evalConfigureChanges, path, query string,
+) (*evalSettingsWrite, error) {
 	switch {
 	case !changes.autoRunChanged():
-		return settings, nil
-	case changes.autoRun == "off" && !settings.Enabled:
-		return settings, nil
+		return nil, nil
+	case changes.autoRun == "off" && !current.Enabled:
+		return nil, nil
 	case changes.autoRun == "off":
-		status, err = apiCall(cmd.Context(), http.MethodDelete, path+query, nil, at.Token, verbose, &settings)
-		if err := evalConfigureError(status, err, dep); err != nil {
-			return settings, err
-		}
-		return settings, nil
+		return &evalSettingsWrite{method: http.MethodDelete, url: path + query}, nil
 	}
 
-	if !settings.Enabled && changes.autoRun != "on" {
-		return settings, errEvalConfigureAutoRunIsOff(deploymentLabel(dep))
+	if !current.Enabled && changes.autoRun != "on" {
+		return nil, errEvalConfigureAutoRunIsOff(deploymentLabel(dep))
 	}
-	sampleRate, dailyCap := settings.SampleRate, settings.MaxRunsPerDay
-	if !settings.Enabled {
+	sampleRate, dailyCap := current.SampleRate, current.MaxRunsPerDay
+	if !current.Enabled {
 		sampleRate, dailyCap = 0, evalAutoRunDefaultDailyCap
 	}
 	if changes.sampleRate != nil {
@@ -281,19 +296,14 @@ func applyEvalAutoRun(
 		dailyCap = *changes.dailyCap
 	}
 	if sampleRate == 0 {
-		return settings, errEvalConfigureAutoRunNeedsSampleRate(deploymentLabel(dep))
+		return nil, errEvalConfigureAutoRunNeedsSampleRate(deploymentLabel(dep))
 	}
 	body := map[string]any{
 		"deployment_id":    dep.ID,
 		"sample_rate":      sampleRate,
 		"max_runs_per_day": dailyCap,
 	}
-	status, err = apiCall(cmd.Context(), http.MethodPut, path, body, at.Token, verbose, &settings)
-	if err := evalConfigureError(status, err, dep); err != nil {
-		return settings, err
-	}
-	settings.RunsToday = runsToday
-	return settings, nil
+	return &evalSettingsWrite{method: http.MethodPut, url: path, body: body}, nil
 }
 
 func evalConfigureError(status int, err error, dep *agentDeployment) error {
