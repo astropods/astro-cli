@@ -454,7 +454,6 @@ func TestAgentRestart(t *testing.T) {
 				map[string]any{
 					"name":      "my-agent-agent",
 					"component": "agent",
-					"pod_name":  "my-agent-agent-abc-xyz",
 					"containers": []any{
 						map[string]any{"name": "app"},
 						map[string]any{"name": "messaging"},
@@ -464,32 +463,55 @@ func TestAgentRestart(t *testing.T) {
 		},
 	}
 
+	// The deployment record is database-only and carries no pod names. They
+	// come from the runtime endpoint, keyed by workload name.
+	runtimeWithPod := map[string]any{
+		"runtime": map[string]any{
+			"workloads": []any{
+				map[string]any{"name": "my-agent-agent", "pod_name": "my-agent-agent-abc-xyz"},
+			},
+		},
+	}
+	runtimeWithoutPod := map[string]any{
+		"runtime": map[string]any{
+			"workloads": []any{
+				map[string]any{"name": "my-agent-agent"},
+			},
+		},
+	}
+
 	cases := []struct {
 		name         string
 		component    string
 		useID        bool
+		runtime      map[string]any
 		actionStatus int
 		wantErr      bool
 		wantOut      string
 	}{
-		{name: "restart agent component", component: "agent", actionStatus: http.StatusOK, wantOut: "restarted"},
-		{name: "restart with --id skips lookup", component: "agent", useID: true, actionStatus: http.StatusOK, wantOut: "restarted"},
-		{name: "unknown component returns error", component: "collector", actionStatus: http.StatusOK, wantErr: true},
-		{name: "not found", component: "agent", actionStatus: http.StatusNotFound, wantErr: true},
+		{name: "restart agent component", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusOK, wantOut: "restarted"},
+		{name: "restart with --id skips lookup", component: "agent", useID: true, runtime: runtimeWithPod, actionStatus: http.StatusOK, wantOut: "restarted"},
+		{name: "unknown component returns error", component: "collector", runtime: runtimeWithPod, actionStatus: http.StatusOK, wantErr: true},
+		{name: "not found", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusNotFound, wantErr: true},
+		{name: "no running pod returns error", component: "agent", runtime: runtimeWithoutPod, actionStatus: http.StatusOK, wantErr: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			lookupCalled := false
+			restartedPath := ""
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
-					if strings.Contains(r.URL.Path, "/deployments/dep-abc-123") {
+					if strings.HasSuffix(r.URL.Path, "/deployments/dep-abc-123/runtime") {
+						jsonHandler(http.StatusOK, tc.runtime)(w, r)
+					} else if strings.Contains(r.URL.Path, "/deployments/dep-abc-123") {
 						jsonHandler(http.StatusOK, detailPayload)(w, r)
 					} else {
 						lookupCalled = true
 						jsonHandler(http.StatusOK, listPayload)(w, r)
 					}
 				} else {
+					restartedPath = r.URL.Path
 					jsonHandler(tc.actionStatus, nil)(w, r)
 				}
 			})
@@ -513,6 +535,7 @@ func TestAgentRestart(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				assert.Contains(t, buf.String(), tc.wantOut)
+				assert.Equal(t, "/api/v1/deployments/dep-abc-123/pods/my-agent-agent-abc-xyz/restart", restartedPath)
 			}
 			if tc.useID {
 				assert.False(t, lookupCalled, "lookup should be skipped when --id is provided")

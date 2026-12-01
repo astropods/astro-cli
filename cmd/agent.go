@@ -158,7 +158,6 @@ type workloadDetail struct {
 	Name       string            `json:"name"`
 	Kind       string            `json:"kind"`
 	Component  string            `json:"component"`
-	PodName    string            `json:"pod_name"`
 	Schedule   string            `json:"schedule"`
 	Containers []containerStatus `json:"containers"`
 }
@@ -644,11 +643,25 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("fetching deployment detail: %w", err)
 	}
-	podName := ""
+	// The record has no pod names; the runtime endpoint reports them by workload name.
+	workloadName := ""
 	for _, wl := range detail.Workloads {
 		if wl.Component == component {
-			podName = wl.PodName
+			workloadName = wl.Name
 			break
+		}
+	}
+	podName := ""
+	if workloadName != "" {
+		runtime, err := getDeploymentRuntime(cmd.Context(), dep.ID, at, verbose)
+		if err != nil {
+			return fmt.Errorf("fetching deployment runtime: %w", err)
+		}
+		for _, wl := range runtime.Workloads {
+			if wl.Name == workloadName {
+				podName = wl.PodName
+				break
+			}
 		}
 	}
 	if podName == "" {
