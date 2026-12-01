@@ -314,11 +314,6 @@ func exportEnv(vars map[string]string) error {
 	return nil
 }
 
-// loadProjectSpec runs the checks push runs, so a spec that runs locally passes the first push.
-func loadProjectSpec(specPath string) (*spec.AstroSpec, error) {
-	return checkSpecFile(specPath)
-}
-
 func runDevStart(cmd *cobra.Command, args []string) error {
 	rebuild := flagBool(cmd, "rebuild")
 	noPull := flagBool(cmd, "no-pull")
@@ -336,10 +331,6 @@ func runDevStart(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := checkDockerRunning(); err != nil {
-		return err
-	}
-
 	verbose, _ := cmd.Root().PersistentFlags().GetBool("verbose")
 
 	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
@@ -351,8 +342,12 @@ func runDevStart(cmd *cobra.Command, args []string) error {
 	fmt.Printf("%s→%s Loading spec: %s\n", colorCyan, colorReset, filepath.Base(specPath))
 
 	// Parse Astro spec
-	astroSpec, err := loadProjectSpec(specPath)
+	astroSpec, err := checkSpecFile(specPath)
 	if err != nil {
+		return err
+	}
+
+	if err := checkDockerRunning(); err != nil {
 		return err
 	}
 	warnDeprecatedMetaFields(specPath, workingDir)
@@ -655,17 +650,17 @@ func runDevTrigger(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := checkDockerRunning(); err != nil {
-		return err
-	}
-
 	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
 	if err != nil {
 		return err
 	}
 
-	astroSpec, err := loadProjectSpec(specPath)
+	astroSpec, err := checkSpecFile(specPath)
 	if err != nil {
+		return err
+	}
+
+	if err := checkDockerRunning(); err != nil {
 		return err
 	}
 
