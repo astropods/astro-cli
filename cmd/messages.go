@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -1513,10 +1514,15 @@ func msgDeployFilePlan(plan deployPlan) string {
 			{"CPU", func(s deployPlanSizing) string { return s.CPU }},
 			{"MEMORY", func(s deployPlanSizing) string { return s.Memory }},
 		}
-		for _, r := range resources {
-			if r.After.HA != "" || (r.Before != nil && r.Before.HA != "") {
-				columns = append(columns, column{"HA", func(s deployPlanSizing) string { return s.HA }})
-				break
+		optional := []column{
+			{"HA", func(s deployPlanSizing) string { return s.HA }},
+			{"STORAGE", func(s deployPlanSizing) string { return s.Storage }},
+		}
+		for _, c := range optional {
+			if slices.ContainsFunc(resources, func(r deployPlanResource) bool {
+				return c.get(r.After) != "" || (r.Before != nil && c.get(*r.Before) != "")
+			}) {
+				columns = append(columns, c)
 			}
 		}
 		nameWidth := len("NAME")

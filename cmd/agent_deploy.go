@@ -113,6 +113,11 @@ type deployTemplateComponent struct {
 		Min  *deployTemplateSize `json:"min,omitempty"`
 		Max  *deployTemplateSize `json:"max,omitempty"`
 	} `json:"sizing,omitempty"`
+	Volume *struct {
+		Storage *struct {
+			Size string `json:"size"`
+		} `json:"storage,omitempty"`
+	} `json:"volume,omitempty"`
 }
 
 type deployTemplateSize struct {
