@@ -485,15 +485,17 @@ func TestAgentRestart(t *testing.T) {
 		component    string
 		useID        bool
 		runtime      map[string]any
+		noAgent      bool
 		actionStatus int
-		wantErr      bool
+		wantErr      error
 		wantOut      string
 	}{
 		{name: "restart agent component", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusOK, wantOut: "restarted"},
 		{name: "restart with --id skips lookup", component: "agent", useID: true, runtime: runtimeWithPod, actionStatus: http.StatusOK, wantOut: "restarted"},
-		{name: "unknown component returns error", component: "collector", runtime: runtimeWithPod, actionStatus: http.StatusOK, wantErr: true},
-		{name: "not found", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusNotFound, wantErr: true},
-		{name: "no running pod returns error", component: "agent", runtime: runtimeWithoutPod, actionStatus: http.StatusOK, wantErr: true},
+		{name: "unknown component returns error", component: "collector", runtime: runtimeWithPod, actionStatus: http.StatusOK, wantErr: errAgentUnknownRestartComponent("collector")},
+		{name: "not found", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusNotFound, wantErr: errAgentDeploymentNotFound("my-agent")},
+		{name: "no agent workload returns error", component: "agent", runtime: runtimeWithPod, noAgent: true, actionStatus: http.StatusOK, wantErr: errAgentNoComponent("agent", "my-agent")},
+		{name: "workload without a pod returns error", component: "agent", runtime: runtimeWithoutPod, actionStatus: http.StatusOK, wantErr: errAgentNoRunningPod("agent", "my-agent")},
 	}
 
 	for _, tc := range cases {
@@ -505,7 +507,11 @@ func TestAgentRestart(t *testing.T) {
 					if strings.HasSuffix(r.URL.Path, "/deployments/dep-abc-123/runtime") {
 						jsonHandler(http.StatusOK, tc.runtime)(w, r)
 					} else if strings.Contains(r.URL.Path, "/deployments/dep-abc-123") {
-						jsonHandler(http.StatusOK, detailPayload)(w, r)
+						if tc.noAgent {
+							jsonHandler(http.StatusOK, map[string]any{"deployment": map[string]any{"id": "dep-abc-123"}})(w, r)
+						} else {
+							jsonHandler(http.StatusOK, detailPayload)(w, r)
+						}
 					} else {
 						lookupCalled = true
 						jsonHandler(http.StatusOK, listPayload)(w, r)
@@ -530,8 +536,8 @@ func TestAgentRestart(t *testing.T) {
 			agentRestartCmd.SetContext(context.Background())
 
 			err := runAgentRestart(agentRestartCmd, nil)
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != nil {
+				require.EqualError(t, err, tc.wantErr.Error())
 			} else {
 				require.NoError(t, err)
 				assert.Contains(t, buf.String(), tc.wantOut)
