@@ -1896,6 +1896,10 @@ func formatLogWindow(window time.Duration) string {
 	return s
 }
 
+func errInvalidDuration(value string) error {
+	return fmt.Errorf("invalid duration %q: use a number with a unit such as 90m, 2h, or 7d", value)
+}
+
 func errLogsSinceNotPositive(since time.Duration) error {
 	return fmt.Errorf("--since must be a positive duration, got %s", formatLogWindow(since))
 }
