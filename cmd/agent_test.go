@@ -594,18 +594,17 @@ func TestAgentLogs(t *testing.T) {
 	ssePayload := "data: {\"timestamp\":\"2026-01-01T10:00:00Z\",\"level\":\"\",\"message\":\"agent started\"}\n\n"
 
 	cases := []struct {
-		name        string
-		workload    string
-		tail        bool
-		useID       bool
-		since       string
-		wantWindow  time.Duration
-		listStatus  int
-		logsStatus  int
-		logsBody    string
-		wantErr     bool
-		wantErrText string
-		// wantNoRequests marks an error raised by local validation, before any API call.
+		name           string
+		workload       string
+		tail           bool
+		useID          bool
+		since          string
+		wantWindow     time.Duration
+		listStatus     int
+		logsStatus     int
+		logsBody       string
+		wantErr        bool
+		wantErrText    string
 		wantNoRequests bool
 		wantOut        string
 		wantExactOut   string
