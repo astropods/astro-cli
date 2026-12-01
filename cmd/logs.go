@@ -22,7 +22,6 @@ func (e *logEntry) parts() (ts, level, msg string) {
 }
 
 // printLogs decodes a JSON log response and prints each entry as a formatted line.
-// window is the span the response covers, named when it holds no entries.
 func printLogs(w io.Writer, body io.Reader, window time.Duration) error {
 	var entries []logEntry
 	if err := json.NewDecoder(body).Decode(&entries); err != nil {

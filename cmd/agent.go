@@ -22,12 +22,9 @@ import (
 	"github.com/astropods/astro-cli/internal/theme"
 )
 
-// agentLogsDefaultWindow is how far back `ast agent logs` reads unless --since says otherwise.
 const agentLogsDefaultWindow = 15 * time.Minute
 
-// agentLogsMaxWindow is the longest --since the log backend accepts. It is the
-// 30-day log retention; Loki rejects a query range over 721h, and the server
-// answers that with a generic failure that does not name the window.
+// agentLogsMaxWindow is the log retention; Loki rejects a longer query range.
 const agentLogsMaxWindow = 720 * time.Hour
 
 // agentLogsTailLines is how many recent lines `ast agent logs` fetches. The
