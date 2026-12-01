@@ -204,8 +204,8 @@ func TestValidateSpecFile_Connections(t *testing.T) {
 	}
 }
 
-func TestValidateSpecFile_AcceptsAgentChannels(t *testing.T) {
-	specPath := writeSpecFile(t, "spec: blueprint/v1\nname: demo\nagent:\n  image: x\n  channels:\n    - name: github.issue.investigate\n      description: Investigates a new GitHub issue.\n")
+func TestValidateSpecFile_AcceptsAgentJobs(t *testing.T) {
+	specPath := writeSpecFile(t, "spec: blueprint/v1\nname: demo\nagent:\n  image: x\n  jobs:\n    - name: github.issue.investigate\n      description: Investigates a new GitHub issue.\n")
 
 	var (
 		gotErr error
@@ -215,12 +215,12 @@ func TestValidateSpecFile_AcceptsAgentChannels(t *testing.T) {
 		p, err := validateSpecFile(specPath)
 		gotErr = err
 		if p != nil {
-			parsed = len(p.Agent.Channels)
+			parsed = len(p.Agent.Jobs)
 		}
 	})
 
-	require.NoError(t, gotErr, "agent.channels is part of the spec, so the schema must allow it")
-	assert.Equal(t, 1, parsed, "the declared channel must survive parsing")
+	require.NoError(t, gotErr, "agent.jobs is part of the spec since astro-spec v0.8.0, so the schema must allow it")
+	assert.Equal(t, 1, parsed, "the declared job must survive parsing")
 	assert.Empty(t, out, "a valid spec prints nothing")
 }
 
