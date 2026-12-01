@@ -139,6 +139,18 @@ func errAgentDeploymentNotFound(target string) error {
 	return fmt.Errorf("no deployment found for %q", target)
 }
 
+func errAgentUnknownRestartComponent(component string) error {
+	return fmt.Errorf("unknown component %q — must be: agent", component)
+}
+
+func errAgentNoComponent(component, label string) error {
+	return fmt.Errorf("no %q component found for %s — use 'agent get --name %s' to see available components", component, label, label)
+}
+
+func errAgentNoRunningPod(component, label string) error {
+	return fmt.Errorf("the %q component of %s has no running pod to restart — use 'agent get --name %s' to check its status", component, label, label)
+}
+
 func errDeployNameConflict(displayName string) error {
 	return fmt.Errorf(
 		"deployment name %q is already in use — choose a different name:\n  %s deploy <blueprint> --name <new-name>",

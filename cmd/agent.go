@@ -630,7 +630,7 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 	w := cmd.OutOrStdout()
 
 	if component != "agent" {
-		return fmt.Errorf("unknown component %q — must be: agent", component)
+		return errAgentUnknownRestartComponent(component)
 	}
 
 	detail, err := getDeploymentDetail(cmd, dep.ID, at, verbose)
@@ -645,22 +645,18 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 			break
 		}
 	}
-	podName := ""
-	if workloadName != "" {
-		runtime, err := getDeploymentRuntime(cmd.Context(), dep.ID, at, verbose)
-		if err != nil {
-			return fmt.Errorf("fetching deployment runtime: %w", err)
-		}
-		for _, wl := range runtime.Workloads {
-			if wl.Name == workloadName {
-				podName = wl.PodName
-				break
-			}
-		}
+	if workloadName == "" {
+		return errAgentNoComponent(component, label)
 	}
-	if podName == "" {
-		return fmt.Errorf("no pod found for component %q — use 'agent get --name %s' to see available components", component, label)
+	runtime, err := getDeploymentRuntime(cmd.Context(), dep.ID, at, verbose)
+	if err != nil {
+		return fmt.Errorf("fetching deployment runtime: %w", err)
 	}
+	wl := runtime.workload(workloadName)
+	if wl == nil || wl.PodName == "" {
+		return errAgentNoRunningPod(component, label)
+	}
+	podName := wl.PodName
 
 	fmt.Fprintf(w, "%s→%s Restarting %s%s%s component of %s%s%s\n", colorCyan, colorReset, colorBold, component, colorReset, colorBold, label, colorReset) //nolint:errcheck,gosec
 	u := fmt.Sprintf("%s/api/v1/deployments/%s/pods/%s/restart", agentBaseURL(), url.PathEscape(dep.ID), url.PathEscape(podName))
