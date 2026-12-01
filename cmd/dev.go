@@ -314,9 +314,7 @@ func exportEnv(vars map[string]string) error {
 	return nil
 }
 
-// loadProjectSpec reads the spec for the commands that run the project. It runs
-// the same checks as push, so a spec that runs locally does not fail on the
-// first push.
+// loadProjectSpec runs the checks push runs, so a spec that runs locally passes the first push.
 func loadProjectSpec(specPath string) (*spec.AstroSpec, error) {
 	return checkSpecFile(specPath)
 }

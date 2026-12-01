@@ -52,8 +52,7 @@ func validateSpecFile(specPath string) (*spec.AstroSpec, error) {
 	return parsed, nil
 }
 
-// checkSpecFile is validateSpecFile without the deprecation notices, for
-// commands that print their own.
+// checkSpecFile is validateSpecFile without the deprecation notices.
 func checkSpecFile(specPath string) (*spec.AstroSpec, error) {
 	data, err := os.ReadFile(specPath) //nolint:gosec
 	if err != nil {
