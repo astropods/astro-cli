@@ -669,7 +669,7 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 
 	status, err := apiCall(cmd.Context(), http.MethodPost, u, nil, at.Token, verbose, nil)
 	if isNotFound(status, err) {
-		return errAgentDeploymentNotFound(label)
+		return errAgentRestartNotFound(component, label)
 	}
 	if err != nil {
 		return err
