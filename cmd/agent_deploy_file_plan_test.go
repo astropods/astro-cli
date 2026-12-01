@@ -189,7 +189,7 @@ func TestDeployFileDryRunPrintsThePlan(t *testing.T) {
 	out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
 
 	require.NoError(t, err)
-	assert.Contains(t, out, "    Kept: cluster, models, interfaces, public, variables, schedules, knowledge bindings, resources\n",
+	assert.Contains(t, out, "    Kept: cluster, models, interfaces, public, variables, ingestion, knowledge bindings, resources\n",
 		"main holds an agent, so its plan lists what the redeploy keeps")
 	assert.Contains(t, out, "    Defaults: ", "qa has no agent, so its plan lists what a new agent gets by default")
 	assert.Contains(t, out, msgDeployFileNothingDeployed(2))
