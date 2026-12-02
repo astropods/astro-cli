@@ -123,22 +123,6 @@ func convertArgs(args map[string]string) map[string]*string {
 	return result
 }
 
-// buildModelHealthCheckTest generates the health check command for a container-mode model.
-func buildModelHealthCheckTest(healthcheck *spec.Healthcheck, port int) types.HealthCheckTest {
-	if len(healthcheck.Test) > 0 {
-		return types.HealthCheckTest(healthcheck.Test)
-	}
-
-	if healthcheck.Path != "" {
-		if port == 0 {
-			port = 8080
-		}
-		return types.HealthCheckTest([]string{"CMD-SHELL", fmt.Sprintf("curl -f http://localhost:%d%s || exit 1", port, healthcheck.Path)})
-	}
-
-	return nil
-}
-
 // buildHealthCheckTest generates the appropriate health check command
 func buildHealthCheckTest(healthcheck *spec.Healthcheck, provider string, port int) types.HealthCheckTest {
 	// If custom test command is provided, use it
@@ -234,71 +218,6 @@ func BuildProject(
 	project.Networks["astro-dev"] = types.NetworkConfig{
 		Name:   fmt.Sprintf("%s-network", agentName),
 		Driver: "bridge",
-	}
-
-	// Add models that deploy a container (skip cloud and custom providers)
-	for name, model := range s.Models {
-		if !model.DeploysContainer(s.Providers) {
-			continue
-		}
-		resolved := model.ResolvedContainer()
-		serviceName := fmt.Sprintf("model-%s", name)
-		service := types.ServiceConfig{
-			Name: serviceName,
-			Networks: map[string]*types.ServiceNetworkConfig{
-				"astro-dev": nil,
-			},
-		}
-
-		// Build or image configuration
-		if model.Container != nil && model.Container.Build != nil {
-			service.Build = &types.BuildConfig{
-				Context:    filepath.Join(workingDir, model.Container.Build.Context),
-				Dockerfile: model.Container.Build.Dockerfile,
-				Target:     model.Container.Build.Target,
-				Args:       types.MappingWithEquals(convertArgs(model.Container.Build.Args)),
-				Secrets:    buildSecretsConfig(model.Container.Build.Secrets, project),
-			}
-		} else if resolved.Image != "" {
-			service.Image = resolved.Image
-		}
-
-		// Inject environment variables from resolved container
-		if len(resolved.Environment) > 0 {
-			service.Environment = make(types.MappingWithEquals)
-			for k, v := range resolved.Environment {
-				val := v
-				service.Environment[k] = &val
-			}
-		}
-
-		// Port mapping
-		if resolved.Port > 0 {
-			service.Ports = []types.ServicePortConfig{
-				{
-					Target:    uint32(resolved.Port), //nolint:gosec
-					Published: fmt.Sprintf("%d", resolved.Port),
-				},
-			}
-
-			// Healthcheck from the container's own config.
-			if healthcheck := resolved.Healthcheck; healthcheck != nil {
-				interval := types.Duration(10000000000) // 10 seconds
-				timeout := types.Duration(5000000000)   // 5 seconds
-				retries := uint64(3)
-				test := buildModelHealthCheckTest(healthcheck, resolved.Port)
-				if test != nil {
-					service.HealthCheck = &types.HealthCheckConfig{
-						Test:     test,
-						Interval: &interval,
-						Timeout:  &timeout,
-						Retries:  &retries,
-					}
-				}
-			}
-		}
-
-		project.Services[serviceName] = service
 	}
 
 	// Add knowledge stores that deploy a container (skip cloud and custom providers)
@@ -415,49 +334,6 @@ func BuildProject(
 		}
 
 		project.Services[serviceName] = service
-	}
-
-	// Add tools that deploy a container (skip cloud and custom providers)
-	for name, tool := range s.Integrations {
-		if !tool.DeploysContainer(s.Providers) {
-			continue
-		}
-		if tool.Container != nil {
-			serviceName := fmt.Sprintf("tool-%s", name)
-			service := types.ServiceConfig{
-				Name:  serviceName,
-				Image: tool.Container.Image,
-				Networks: map[string]*types.ServiceNetworkConfig{
-					"astro-dev": nil,
-				},
-			}
-
-			if tool.Container.Port > 0 {
-				service.Ports = []types.ServicePortConfig{
-					{
-						Target:    uint32(tool.Container.Port), //nolint:gosec
-						Published: fmt.Sprintf("%d", tool.Container.Port),
-					},
-				}
-			}
-
-			// Inject integration inputs (from ast configure / .env, with default fallback)
-			for _, inp := range tool.Inputs {
-				val := inp.Default
-				if v, ok := envVars[inp.Name]; ok {
-					val = v
-				}
-				if val != "" {
-					if service.Environment == nil {
-						service.Environment = make(types.MappingWithEquals)
-					}
-					v := val
-					service.Environment[inp.Name] = &v
-				}
-			}
-
-			project.Services[serviceName] = service
-		}
 	}
 
 	// Add interface services (messaging sidecar, grpc services, etc.)
@@ -777,28 +653,6 @@ func BuildEnvironment(s *spec.AstroSpec, envVars map[string]string) types.Mappin
 		}
 	}
 
-	// Auto-inject connection strings for container-deploying components.
-	for name, model := range s.Models {
-		if !model.DeploysContainer(s.Providers) {
-			// Cloud provider credentials are injected via CloudCredentialKeys above.
-			continue
-		}
-
-		serviceName := fmt.Sprintf("model-%s", name)
-		resolved := model.ResolvedContainer()
-		port := fmt.Sprintf("%d", resolved.Port)
-		if resolved.Port == 0 {
-			port = "8080"
-		}
-
-		// Container-mode model connection env vars.
-		envPrefix := "MODEL_" + strings.ToUpper(name)
-		env[envPrefix+"_HOST"] = &serviceName
-		env[envPrefix+"_PORT"] = &port
-		modelURL := fmt.Sprintf("http://%s:%s", serviceName, port)
-		env[envPrefix+"_URL"] = &modelURL
-	}
-
 	for name, knowledge := range s.Knowledge {
 		if !knowledge.DeploysContainer(s.Providers) {
 			continue
@@ -833,8 +687,6 @@ func BuildEnvironment(s *spec.AstroSpec, envVars map[string]string) types.Mappin
 			}
 		}
 	}
-
-	// Cloud-integration credentials are injected via CloudCredentialKeys above.
 
 	for key, pv := range spec.CustomProviderVariableKeys(s) {
 		val := pv.Variable.Default

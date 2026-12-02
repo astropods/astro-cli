@@ -263,7 +263,7 @@ func modelComponents(m map[string]spec.Model) []component {
 	out := make([]component, 0, len(m))
 	for _, name := range sortedKeys(m) {
 		c := m[name]
-		out = append(out, component{name: name, provider: c.Provider, container: c.Container != nil})
+		out = append(out, component{name: name, provider: c.Provider})
 	}
 	return out
 }
@@ -281,7 +281,7 @@ func integrationComponents(m map[string]spec.Integration) []component {
 	out := make([]component, 0, len(m))
 	for _, name := range sortedKeys(m) {
 		c := m[name]
-		out = append(out, component{name: name, provider: c.Provider, container: c.Container != nil})
+		out = append(out, component{name: name, provider: c.Provider})
 	}
 	return out
 }
