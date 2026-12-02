@@ -27,7 +27,7 @@ func TestDaysDurationSet(t *testing.T) {
 		{name: "a bad remainder after days", in: "1dfoo", wantErr: errInvalidDuration("1dfoo")},
 		{name: "a negative day count with a remainder is negative throughout", in: "-1d12h", want: -36 * time.Hour},
 		{name: "a signed remainder after days", in: "1d-5m", wantErr: errInvalidDuration("1d-5m")},
-		{name: "a remainder that overflows", in: "106751d25h", wantErr: errInvalidDuration("106751d25h")},
+		{name: "a remainder that overflows", in: "100000d200000h", wantErr: errInvalidDuration("100000d200000h")},
 		{name: "the largest accepted day count", in: "100000d", want: 100000 * 24 * time.Hour},
 		{name: "a day count past the limit", in: "100001d", wantErr: errInvalidDuration("100001d")},
 		{name: "a day count at the edge of what a duration holds", in: "106751.99999999999d", wantErr: errInvalidDuration("106751.99999999999d")},
