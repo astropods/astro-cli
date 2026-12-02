@@ -168,6 +168,15 @@ func TestRunAgentTriggerJobSurface(t *testing.T) {
 			wantErr:   errAgentFetchingRuntime(errors.New("runtime unavailable")),
 		},
 		{
+			name: "an unmatched name after a failed runtime read says manual jobs were not listed",
+			workloads: []any{
+				map[string]any{"name": "my-agent-ingestion-docs-sync", "component": "ingestion-docs_sync"},
+			},
+			runtime: http.StatusInternalServerError,
+			args:    []string{"report_now"},
+			wantErr: errAgentUnknownJobRuntimeUnread("report_now", []string{"docs_sync"}, errors.New("runtime unavailable")),
+		},
+		{
 			name:      "an agent with only a manual job lists it",
 			workloads: []any{map[string]any{"name": "my-agent-agent", "component": "agent"}},
 			manual:    []string{"report_now"},

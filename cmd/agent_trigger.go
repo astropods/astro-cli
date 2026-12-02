@@ -120,6 +120,9 @@ func runAgentTrigger(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if !found {
+		if runtimeErr != nil {
+			return errAgentUnknownJobRuntimeUnread(name, ingestionJobNames(jobs), runtimeErr)
+		}
 		return errAgentUnknownJob(name, ingestionJobNames(jobs))
 	}
 
