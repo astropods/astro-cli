@@ -108,6 +108,9 @@ func runAgentTrigger(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(w, "  %s%s%s%s\n", colorBold, j.name, colorReset, cadence) //nolint:errcheck,gosec
 		}
 		fmt.Fprintf(w, "\nRun %s%s agent trigger <job>%s to run one now.\n", colorBold, buildinfo.BinaryName, colorReset) //nolint:errcheck,gosec
+		if runtimeErr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s%s%s\n", colorDim, msgAgentManualJobsUnlisted(runtimeErr), colorReset) //nolint:errcheck,gosec
+		}
 		return nil
 	}
 

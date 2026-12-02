@@ -968,6 +968,10 @@ func errAgentUnknownJobRuntimeUnread(name string, available []string, err error)
 	return fmt.Errorf("no job named %s (available: %s); manual jobs could not be listed: %w", name, strings.Join(available, ", "), err)
 }
 
+func msgAgentManualJobsUnlisted(err error) string {
+	return fmt.Sprintf("Manual jobs could not be listed: %v", err)
+}
+
 func errAgentFetchingRuntime(err error) error {
 	return fmt.Errorf("fetching deployment runtime: %w", err)
 }

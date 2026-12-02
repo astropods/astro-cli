@@ -131,6 +131,7 @@ func TestRunAgentTriggerJobSurface(t *testing.T) {
 		args      []string
 		wantErr   error
 		wantOut   string
+		wantWarn  string
 	}{
 		{
 			name: "listing prints the jobs header",
@@ -158,8 +159,9 @@ func TestRunAgentTriggerJobSurface(t *testing.T) {
 			workloads: []any{
 				map[string]any{"name": "my-agent-ingestion-docs-sync", "component": "ingestion-docs_sync", "schedule": "*/15 * * * *"},
 			},
-			runtime: http.StatusInternalServerError,
-			wantOut: msgAgentJobsHeader("my-agent"),
+			runtime:  http.StatusInternalServerError,
+			wantOut:  msgAgentJobsHeader("my-agent"),
+			wantWarn: msgAgentManualJobsUnlisted(errors.New("runtime unavailable")),
 		},
 		{
 			name:      "a failed runtime read with no scheduled jobs reports the failure",
@@ -215,6 +217,8 @@ func TestRunAgentTriggerJobSurface(t *testing.T) {
 
 			buf := &bytes.Buffer{}
 			agentTriggerCmd.SetOut(buf)
+			errBuf := &bytes.Buffer{}
+			agentTriggerCmd.SetErr(errBuf)
 			agentTriggerCmd.SetContext(context.Background())
 			setAgentTargetName(t, agentTriggerCmd, "my-agent")
 
@@ -225,6 +229,11 @@ func TestRunAgentTriggerJobSurface(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Contains(t, buf.String(), tc.wantOut, "the listing must name jobs, not ingestion jobs")
+			if tc.wantWarn == "" {
+				assert.Empty(t, errBuf.String())
+			} else {
+				assert.Contains(t, errBuf.String(), tc.wantWarn)
+			}
 		})
 	}
 }
