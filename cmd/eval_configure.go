@@ -340,9 +340,9 @@ func writeEvalSettings(cmd *cobra.Command, dep *agentDeployment, settings evalSe
 	if !autoRun.Enabled {
 		return
 	}
-	fmt.Fprintf(w, "    Sample rate:              %s\n", formatPercent(autoRun.SampleRate)) //nolint:errcheck,gosec
-	fmt.Fprintf(w, "    Daily cap:                %d runs\n", autoRun.MaxRunsPerDay)        //nolint:errcheck,gosec
-	fmt.Fprintf(w, "    Runs today:               %d\n", autoRun.RunsToday)                 //nolint:errcheck,gosec
+	fmt.Fprintf(w, "    Sample rate:              %s\n", formatPercent(autoRun.SampleRate))    //nolint:errcheck,gosec
+	fmt.Fprintf(w, "    Daily cap:                %s\n", plural(autoRun.MaxRunsPerDay, "run")) //nolint:errcheck,gosec
+	fmt.Fprintf(w, "    Runs today:               %d\n", autoRun.RunsToday)                    //nolint:errcheck,gosec
 }
 
 func formatPercent(v float64) string {
