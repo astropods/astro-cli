@@ -37,16 +37,21 @@ type ingestionJob struct {
 	schedule string
 }
 
-func ingestionJobsFromWorkloads(workloads []workloadDetail) []ingestionJob {
+func ingestionJobsFromWorkloads(workloads []workloadDetail, manual []string) []ingestionJob {
 	jobs := []ingestionJob{}
+	seen := map[string]bool{}
 	for _, wl := range workloads {
 		if !strings.HasPrefix(wl.Component, ingestionComponentPrefix) {
 			continue
 		}
-		jobs = append(jobs, ingestionJob{
-			name:     strings.TrimPrefix(wl.Component, ingestionComponentPrefix),
-			schedule: wl.Schedule,
-		})
+		name := strings.TrimPrefix(wl.Component, ingestionComponentPrefix)
+		seen[name] = true
+		jobs = append(jobs, ingestionJob{name: name, schedule: wl.Schedule})
+	}
+	for _, name := range manual {
+		if !seen[name] {
+			jobs = append(jobs, ingestionJob{name: name})
+		}
 	}
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].name < jobs[j].name })
 	return jobs
@@ -77,7 +82,12 @@ func runAgentTrigger(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("fetching deployment detail: %w", err)
 	}
 
-	jobs := ingestionJobsFromWorkloads(detail.Workloads)
+	runtime, err := getDeploymentRuntime(cmd.Context(), dep.ID, at, verbose)
+	if err != nil {
+		return fmt.Errorf("fetching deployment runtime: %w", err)
+	}
+
+	jobs := ingestionJobsFromWorkloads(detail.Workloads, runtime.ManualIngestions)
 	if len(jobs) == 0 {
 		return errAgentNoJobs(label)
 	}
