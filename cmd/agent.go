@@ -702,8 +702,6 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	since := time.Now().UTC().Add(-window).Format(time.RFC3339)
-
 	w := cmd.OutOrStdout()
 
 	warnIfRestarting(w, cmd, at, verbose, dep.ID, workload, container)
@@ -768,7 +766,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	q := url.Values{}
 	q.Set("workload", workload)
 	q.Set("container", container)
-	q.Set("since", since)
+	q.Set("since", time.Now().UTC().Add(-window).Format(time.RFC3339))
 	// Page backwards from now: the server's default direction is forward, which
 	// returns the *oldest* lines in the window. On a chatty container that hides
 	// whatever just happened, which is the reason to run this command at all.
