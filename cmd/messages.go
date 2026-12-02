@@ -565,6 +565,34 @@ func errEvalConfigureAutoAddIsOff(target string) error {
 	return fmt.Errorf("auto-add is off for %s; add --auto-add on to turn it on with these settings", target)
 }
 
+func errEvalConfigureAutoRunValue(value string) error {
+	return fmt.Errorf("--auto-run must be on or off, got %q", value)
+}
+
+func errEvalConfigureSampleRate(value string) error {
+	return fmt.Errorf("--auto-run-sample-rate must be a number greater than 0 and at most 1, got %q", value)
+}
+
+func errEvalConfigureDailyCap(value string) error {
+	return fmt.Errorf("--auto-run-daily-cap must be a whole number of at least 1, got %q", value)
+}
+
+func errEvalConfigureAutoRunOffWithSettings() error {
+	return fmt.Errorf("--auto-run off can't be combined with other --auto-run-* flags")
+}
+
+func errEvalConfigureAutoRunIsOff(target string) error {
+	return fmt.Errorf("auto-run is off for %s; add --auto-run on to turn it on with these settings", target)
+}
+
+func errEvalConfigureAutoRunNotSaved(target string, err error) error {
+	return fmt.Errorf("auto-add was saved for %s, but auto-run was not: %w", target, err)
+}
+
+func errEvalConfigureAutoRunNeedsSampleRate(target string) error {
+	return fmt.Errorf("auto-run has no sample rate for %s yet; add --auto-run-sample-rate, for example 0.1", target)
+}
+
 func errEvalConfigureInvalid(message string) error {
 	return fmt.Errorf("settings rejected: %s", message)
 }
