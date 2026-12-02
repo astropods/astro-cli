@@ -16,10 +16,10 @@ const maxDurationDays = 100000
 type daysDuration time.Duration
 
 func (d *daysDuration) Set(s string) error {
-	sign := time.Duration(1)
+	negative := false
 	rest := s
 	if strings.HasPrefix(rest, "-") {
-		sign, rest = -1, rest[1:]
+		negative, rest = true, rest[1:]
 	} else if strings.HasPrefix(rest, "+") {
 		rest = rest[1:]
 	}
@@ -46,7 +46,10 @@ func (d *daysDuration) Set(s string) error {
 		}
 		total += extra
 	}
-	*d = daysDuration(sign * total)
+	if negative {
+		total = -total
+	}
+	*d = daysDuration(total)
 	return nil
 }
 
