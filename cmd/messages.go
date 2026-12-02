@@ -964,6 +964,10 @@ func errAgentNoJobs(label string) error {
 	return fmt.Errorf("%s runs no jobs, so there is nothing to trigger", label)
 }
 
+func errAgentFetchingRuntime(err error) error {
+	return fmt.Errorf("fetching deployment runtime: %w", err)
+}
+
 func errAgentUnknownJob(name string, available []string) error {
 	return fmt.Errorf("no job named %s (available: %s)", name, strings.Join(available, ", "))
 }

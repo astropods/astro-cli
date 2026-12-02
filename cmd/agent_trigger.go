@@ -82,13 +82,17 @@ func runAgentTrigger(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("fetching deployment detail: %w", err)
 	}
 
-	runtime, err := getDeploymentRuntime(cmd.Context(), dep.ID, at, verbose)
-	if err != nil {
-		return fmt.Errorf("fetching deployment runtime: %w", err)
+	var manual []string
+	runtime, runtimeErr := getDeploymentRuntime(cmd.Context(), dep.ID, at, verbose)
+	if runtimeErr == nil {
+		manual = runtime.ManualIngestions
 	}
 
-	jobs := ingestionJobsFromWorkloads(detail.Workloads, runtime.ManualIngestions)
+	jobs := ingestionJobsFromWorkloads(detail.Workloads, manual)
 	if len(jobs) == 0 {
+		if runtimeErr != nil {
+			return errAgentFetchingRuntime(runtimeErr)
+		}
 		return errAgentNoJobs(label)
 	}
 

@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -126,6 +127,7 @@ func TestRunAgentTriggerJobSurface(t *testing.T) {
 		name      string
 		workloads []any
 		manual    []string
+		runtime   int
 		args      []string
 		wantErr   error
 		wantOut   string
@@ -152,6 +154,20 @@ func TestRunAgentTriggerJobSurface(t *testing.T) {
 			wantErr: errAgentUnknownJob("nightly", []string{"docs_sync"}),
 		},
 		{
+			name: "a failed runtime read still lists the scheduled jobs",
+			workloads: []any{
+				map[string]any{"name": "my-agent-ingestion-docs-sync", "component": "ingestion-docs_sync", "schedule": "*/15 * * * *"},
+			},
+			runtime: http.StatusInternalServerError,
+			wantOut: msgAgentJobsHeader("my-agent"),
+		},
+		{
+			name:      "a failed runtime read with no scheduled jobs reports the failure",
+			workloads: []any{map[string]any{"name": "my-agent-agent", "component": "agent"}},
+			runtime:   http.StatusInternalServerError,
+			wantErr:   errAgentFetchingRuntime(errors.New("runtime unavailable")),
+		},
+		{
 			name:      "an agent with only a manual job lists it",
 			workloads: []any{map[string]any{"name": "my-agent-agent", "component": "agent"}},
 			manual:    []string{"report_now"},
@@ -170,6 +186,10 @@ func TestRunAgentTriggerJobSurface(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/deployments/dep-abc-123/runtime") {
+					if tc.runtime != 0 {
+						jsonHandler(tc.runtime, map[string]any{"error": "runtime unavailable", "code": "RUNTIME_UNAVAILABLE"})(w, r)
+						return
+					}
 					jsonHandler(http.StatusOK, map[string]any{
 						"runtime": map[string]any{"manual_ingestions": tc.manual},
 					})(w, r)
