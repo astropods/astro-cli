@@ -98,6 +98,21 @@ func TestMsgNoLogsFound(t *testing.T) {
 	}
 }
 
+func TestErrLogsSinceTooShort(t *testing.T) {
+	cases := []struct {
+		since time.Duration
+		want  string
+	}{
+		{500 * time.Millisecond, "--since must be at least 1s, got 500ms"},
+		{time.Nanosecond, "--since must be at least 1s, got 1ns"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			assert.EqualError(t, errLogsSinceTooShort(tc.since), tc.want)
+		})
+	}
+}
+
 func TestErrLogsSinceNotPositive(t *testing.T) {
 	cases := []struct {
 		since time.Duration
