@@ -425,28 +425,11 @@ func (p *PushPipeline) printSkippedComponents() {
 		fmt.Fprintf(progressW(), "%s→%s Skipping %s[agent]%s using image: %s%s%s\n", //nolint:errcheck,gosec
 			colorCyan, colorReset, colorDim, colorReset, colorDim, p.astroSpec.Agent.Image, colorReset)
 	}
-	for name, model := range p.astroSpec.Models {
-		resolved := model.ResolvedContainer()
-		if model.Container == nil || model.Container.Build == nil {
-			if resolved.Image != "" {
-				fmt.Fprintf(progressW(), "%s→%s Skipping %s[model: %s]%s using image: %s%s%s\n", //nolint:errcheck,gosec
-					colorCyan, colorReset, colorDim, name, colorReset, colorDim, resolved.Image, colorReset)
-			}
-		}
-	}
 	for name, knowledge := range p.astroSpec.Knowledge {
 		container := knowledge.ResolvedContainer()
 		if container.Build == nil && container.Image != "" {
 			fmt.Fprintf(progressW(), "%s→%s Skipping %s[knowledge: %s]%s using image: %s%s%s\n", //nolint:errcheck,gosec
 				colorCyan, colorReset, colorDim, name, colorReset, colorDim, container.Image, colorReset)
-		}
-	}
-	for name, tool := range p.astroSpec.Integrations {
-		if tool.Container == nil || tool.Container.Build == nil {
-			if tool.Container != nil && tool.Container.Image != "" {
-				fmt.Fprintf(progressW(), "%s→%s Skipping %s[integration: %s]%s using image: %s%s%s\n", //nolint:errcheck,gosec
-					colorCyan, colorReset, colorDim, name, colorReset, colorDim, tool.Container.Image, colorReset)
-			}
 		}
 	}
 	for name, ingestion := range p.astroSpec.Ingestion {

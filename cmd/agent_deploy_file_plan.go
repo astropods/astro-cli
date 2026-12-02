@@ -318,7 +318,7 @@ func resourceKeys(r deployspec.Resources) []string {
 	groups := []struct {
 		name string
 		m    map[string]deployspec.Compute
-	}{{"models", r.Models}, {"knowledge", r.Knowledge}, {"integrations", r.Integrations}, {"ingestion", r.Ingestion}}
+	}{{"knowledge", r.Knowledge}, {"ingestion", r.Ingestion}}
 	for _, g := range groups {
 		for _, name := range sortedKeys(g.m) {
 			keys = append(keys, g.name+"."+name)

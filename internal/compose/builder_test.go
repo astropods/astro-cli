@@ -805,21 +805,12 @@ func TestBuildProject_PostgresCredentialsAutoInjected(t *testing.T) {
 	})
 }
 
-func TestBuildProject_IntegrationInputsInjected(t *testing.T) {
+func TestBuildProject_ModelsAndIntegrationsAddNoServices(t *testing.T) {
 	s := &spec.AstroSpec{
-		Name:  "my-agent",
-		Agent: spec.Container{Image: "agent:latest"},
-		Integrations: map[string]spec.Integration{
-			"mcp": {
-				Container: &spec.ContainerConfig{
-					Image: "my-mcp:latest",
-					Port:  8080,
-				},
-				Inputs: []spec.Input{
-					{Name: "API_KEY", Datatype: "string", Default: "test-key"},
-				},
-			},
-		},
+		Name:         "my-agent",
+		Agent:        spec.Container{Image: "agent:latest"},
+		Models:       map[string]spec.Model{"llm": {Provider: "anthropic"}},
+		Integrations: map[string]spec.Integration{"repo": {Provider: "github"}},
 	}
 
 	project, err := BuildProject(s, "/work", nil)
@@ -827,9 +818,10 @@ func TestBuildProject_IntegrationInputsInjected(t *testing.T) {
 		t.Fatalf("BuildProject() error = %v", err)
 	}
 
-	svc := project.Services["tool-mcp"]
-	if envVal(svc.Environment, "API_KEY") != "test-key" {
-		t.Errorf("API_KEY = %q, want %q", envVal(svc.Environment, "API_KEY"), "test-key")
+	for name := range project.Services {
+		if strings.HasPrefix(name, "model-") || strings.HasPrefix(name, "tool-") {
+			t.Errorf("service %q exists, want none: models and integrations run on their provider", name)
+		}
 	}
 }
 

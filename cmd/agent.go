@@ -168,7 +168,7 @@ type deploymentDetail struct {
 //   - empty: defaults to the "agent" component
 //   - an exact workload name (e.g. "my-agent-knowledge-vectors")
 //   - an entry-name suffix (e.g. "vectors" — matches "*-knowledge-vectors",
-//     "*-model-vectors", etc.)
+//     "*-ingestion-vectors", etc.)
 //   - a component label (e.g. "agent", "messaging", "knowledge", "collector")
 //
 // When the identifier could match multiple workloads (e.g. component "knowledge"
