@@ -507,3 +507,61 @@ func TestDevJobFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckSpecFile_SchemaErrors(t *testing.T) {
+	const base = "spec: blueprint/v1\nname: demo\nmeta: {}\nagent:\n  image: demo:latest\n"
+	cases := []struct {
+		name string
+		spec string
+		bad  bool
+	}{
+		{name: "valid spec loads", spec: base},
+		{name: "unknown top-level field fails the schema check", spec: base + "bogus: 1\n", bad: true},
+		{name: "unknown agent field fails the schema check", spec: base + "  bogus: 1\n", bad: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeSpecFile(t, tc.spec)
+
+			var (
+				parsed *spec.AstroSpec
+				err    error
+			)
+			out := captureStdout(t, func() { parsed, err = checkSpecFile(path) })
+
+			if tc.bad {
+				require.EqualError(t, err, errSpecValidationFailed().Error())
+				assert.Contains(t, out, "bogus")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "demo", parsed.Name)
+			assert.Empty(t, out, "a valid spec prints nothing")
+		})
+	}
+}
+
+// start and trigger check the spec before they need Docker, so a bad spec is
+// reported on a machine with no daemon too.
+func TestDevCommandsRejectSchemaInvalidSpecs(t *testing.T) {
+	// writeSpecFile names the file astropods.yml, which both commands read from the working directory.
+	path := writeSpecFile(t, "spec: blueprint/v1\nname: demo\nmeta: {}\nagent:\n  image: demo:latest\nbogus: 1\n")
+	t.Chdir(filepath.Dir(path))
+
+	cases := []struct {
+		name string
+		cmd  *cobra.Command
+		run  func(*cobra.Command, []string) error
+	}{
+		{name: "start", cmd: devStartCmd, run: runDevStart},
+		{name: "trigger", cmd: devTriggerCmd, run: runDevTrigger},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			captureStdout(t, func() { err = tc.run(tc.cmd, nil) })
+
+			require.EqualError(t, err, errSpecValidationFailed().Error())
+		})
+	}
+}

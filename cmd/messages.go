@@ -140,6 +140,10 @@ func errAgentDeploymentNotFound(target string) error {
 	return fmt.Errorf("no deployment found for %q", target)
 }
 
+func errSpecValidationFailed() error {
+	return fmt.Errorf("validation failed")
+}
+
 func errDeployNameConflict(displayName string) error {
 	return fmt.Errorf(
 		"deployment name %q is already in use — choose a different name:\n  %s deploy <blueprint> --name <new-name>",

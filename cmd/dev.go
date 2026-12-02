@@ -68,7 +68,7 @@ var devTriggerCmd = &cobra.Command{
 	Short: "Run a job now",
 	Long: `Run a job now, without waiting for its explicit trigger.
 
-Omit the job name to list the available jobs for this project.`,
+Omit the job name to list the available jobs for this project. Like 'start', it stops if astropods.yml fails validation.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runDevTrigger,
 }
@@ -81,6 +81,9 @@ func init() {
 	devCmd.AddCommand(devTriggerCmd)
 
 	devStartCmd.Long = `Start the local development environment with Docker containers.
+
+First checks astropods.yml the way 'ast spec validate' does, and stops if it
+finds errors.
 
 By default, tails the agent service's logs in the foreground and stops
 containers on Ctrl+C. A job (ingestion container) that runs while the agent is
@@ -328,10 +331,6 @@ func runDevStart(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := checkDockerRunning(); err != nil {
-		return err
-	}
-
 	verbose, _ := cmd.Root().PersistentFlags().GetBool("verbose")
 
 	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
@@ -343,9 +342,13 @@ func runDevStart(cmd *cobra.Command, args []string) error {
 	fmt.Printf("%s→%s Loading spec: %s\n", colorCyan, colorReset, filepath.Base(specPath))
 
 	// Parse Astro spec
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := checkSpecFile(specPath)
 	if err != nil {
-		return fmt.Errorf("failed to parse spec: %w", err)
+		return err
+	}
+
+	if err := checkDockerRunning(); err != nil {
+		return err
 	}
 	warnDeprecatedMetaFields(specPath, workingDir)
 	for _, w := range spec.DeprecationWarnings(astroSpec) {
@@ -647,18 +650,18 @@ func runDevTrigger(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := checkDockerRunning(); err != nil {
-		return err
-	}
-
 	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
 	if err != nil {
 		return err
 	}
 
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := checkSpecFile(specPath)
 	if err != nil {
-		return fmt.Errorf("failed to parse spec: %w", err)
+		return err
+	}
+
+	if err := checkDockerRunning(); err != nil {
+		return err
 	}
 
 	// No name given — list available jobs and exit
