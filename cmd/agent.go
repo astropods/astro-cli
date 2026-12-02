@@ -677,6 +677,9 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	if window <= 0 {
 		return errLogsSinceNotPositive(window)
 	}
+	if window < time.Second {
+		return errLogsSinceTooShort(window)
+	}
 
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {

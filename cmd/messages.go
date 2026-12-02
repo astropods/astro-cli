@@ -1907,6 +1907,10 @@ func errLogsSinceNotPositive(since time.Duration) error {
 	return fmt.Errorf("--since must be a positive duration, got %s", formatLogWindow(since))
 }
 
+func errLogsSinceTooShort(since time.Duration) error {
+	return fmt.Errorf("--since must be at least 1s, got %s", formatLogWindow(since))
+}
+
 func errLogsSinceWithTail() error {
 	return errors.New("--since cannot be used with --tail, which streams from now")
 }
