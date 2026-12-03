@@ -444,3 +444,19 @@ ast project logs    # Tail logs
 ```
 
 Open the chat interface at the address `ast project start` prints (http://localhost:3100 unless another agent already uses it) to chat with your agent. `ast project list` shows every running local agent and its chat address.
+
+## Deploy on Astropods button
+
+A project on GitHub can carry a **Deploy on Astropods** button in its `README.md`. Anyone who clicks it deploys an agent from the repository in their own Astropods account.
+
+Offer the button only when `git remote get-url origin` points at github.com, and ask before adding it unless the user asked for it. On a public repository it invites anyone to deploy the agent, which is the author's call.
+
+Put it directly under the README's H1, on one line: `[![Deploy on Astropods](<image>)](<link>)`.
+
+- `<image>`: use this URL exactly, so the button shows the current artwork:
+  `https://raw.githubusercontent.com/astropods/agents/latest/assets/deploy-button.svg`
+- `<link>`: `https://astropods.com/deploy?repo=<owner>/<repo>&path=<path>`
+  - `repo`: `<owner>/<repo>` from the `origin` remote, without `.git`.
+  - `path`: the directory that holds `astropods.yml`, relative to the repository root. Leave out `&path=` when it's at the root.
+
+The link builds from the default branch, so it works once `astropods.yml` is pushed there. Visitors deploy the author's blueprint only when it is public and connected to the repository through GitHub. A blueprint published only with `ast blueprint push` isn't found. Full reference: https://docs.astropods.com/deploy-button.md
