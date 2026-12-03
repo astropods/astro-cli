@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 )
 
 type logEntry struct {
@@ -21,13 +22,13 @@ func (e *logEntry) parts() (ts, level, msg string) {
 }
 
 // printLogs decodes a JSON log response and prints each entry as a formatted line.
-func printLogs(w io.Writer, body io.Reader) error {
+func printLogs(w io.Writer, body io.Reader, window time.Duration) error {
 	var entries []logEntry
 	if err := json.NewDecoder(body).Decode(&entries); err != nil {
 		return fmt.Errorf("failed to decode logs: %w", err)
 	}
 	if len(entries) == 0 {
-		fmt.Fprintln(w, "No logs found.") //nolint:errcheck,gosec
+		fmt.Fprintln(w, msgNoLogsFound(window)) //nolint:errcheck,gosec
 		return nil
 	}
 	for _, e := range entries {

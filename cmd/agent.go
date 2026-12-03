@@ -22,6 +22,8 @@ import (
 	"github.com/astropods/astro-cli/internal/theme"
 )
 
+const agentLogsDefaultWindow = 15 * time.Minute
+
 // agentLogsTailLines is how many recent lines `ast agent logs` fetches. The
 // server defaults to 200, which is a few seconds of a debug-level sidecar.
 const agentLogsTailLines = 500
@@ -124,6 +126,8 @@ func init() {
 	agentRestartCmd.Flags().String("component", "", "Component to restart (agent)")
 	agentRestartCmd.MarkFlagRequired("component") //nolint:errcheck,gosec
 	agentLogsCmd.Flags().String("workload", "", "Workload to read logs from, optionally with a container suffix (workload[/container]). Workload accepts the full name (e.g. my-agent-knowledge-vectors), an entry-name suffix (e.g. vectors), or a component (agent, messaging, collector). Container picks a specific container in the pod (e.g. agent/messaging); omitting it reads logs from all containers in the workload. Defaults to the agent workload.")
+	since := daysDuration(agentLogsDefaultWindow)
+	agentLogsCmd.Flags().Var(&since, "since", fmt.Sprintf("How far back to read, for example 2h or 7d. Returns at most the newest %d lines in that window. Cannot be used with --tail", agentLogsTailLines))
 	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time")
 }
 
@@ -665,6 +669,18 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 }
 
 func runAgentLogs(cmd *cobra.Command, args []string) error {
+	tail, _ := cmd.Flags().GetBool("tail")
+	window, _ := cmd.Flags().GetDuration("since")
+	if tail && cmd.Flags().Changed("since") {
+		return errLogsSinceWithTail()
+	}
+	if window <= 0 {
+		return errLogsSinceNotPositive(window)
+	}
+	if window < time.Second {
+		return errLogsSinceTooShort(window)
+	}
+
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {
 		return err
@@ -685,9 +701,6 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-
-	since := time.Now().UTC().Add(-15 * time.Minute).Format(time.RFC3339)
-	tail, _ := cmd.Flags().GetBool("tail")
 
 	w := cmd.OutOrStdout()
 
@@ -753,7 +766,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	q := url.Values{}
 	q.Set("workload", workload)
 	q.Set("container", container)
-	q.Set("since", since)
+	q.Set("since", time.Now().UTC().Add(-window).Format(time.RFC3339))
 	// Page backwards from now: the server's default direction is forward, which
 	// returns the *oldest* lines in the window. On a chatty container that hides
 	// whatever just happened, which is the reason to run this command at all.
@@ -770,5 +783,5 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return printLogs(w, bytes.NewReader(raw))
+	return printLogs(w, bytes.NewReader(raw), window)
 }
