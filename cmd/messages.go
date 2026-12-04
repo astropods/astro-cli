@@ -12,12 +12,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/astropods/astro-cli/internal/buildinfo"
 	"github.com/astropods/astro-cli/internal/claudesettings"
 	composeBuilder "github.com/astropods/astro-cli/internal/compose"
+	"github.com/astropods/astro-cli/internal/envvar"
 )
 
 var errDirtyWorkingTree = errors.New(msgDirtyPushBlocked())
@@ -233,42 +236,139 @@ func errPromptNonInteractive() error {
 	return fmt.Errorf("this command needs an answer to a prompt, but --%s turns prompts off; pass the value as a flag instead (see '%s <command> --help')", nonInteractiveFlag, buildinfo.BinaryName)
 }
 
+func errMachineAuthFailed(err error) error {
+	if unreachable := asUnreachable(err); unreachable != nil {
+		return errServerUnreachable(unreachable)
+	}
+	return newCLIError(
+		"Signing in as an app failed",
+		"Check both values, or add a new client secret to the app in Settings > OAuth apps.",
+		err,
+	)
+}
+
+func errMachineAccountLookup(err error) error {
+	return newCLIError(
+		"The app's account couldn't be found",
+		"Check that the app still exists in Settings > OAuth apps.",
+		err,
+	)
+}
+
+func errMachineAccountMismatch(requested, bound string) error {
+	return newCLIError(
+		fmt.Sprintf("%s is %q, but the app in %s belongs to %q", envvar.Account, requested, envvar.ClientID, bound),
+		fmt.Sprintf("Set %s to %q, or remove it.", envvar.Account, bound),
+		nil,
+	)
+}
+
+func msgMachineCommandUnsupported() string {
+	return fmt.Sprintf("Only '%s push' and '%s deploy -f' run with %s set. Run other commands as yourself after '%s login'.", buildinfo.BinaryName, buildinfo.BinaryName, envvar.ClientID, buildinfo.BinaryName)
+}
+
+func errNeedsPerson(command string) error {
+	return newCLIError(
+		fmt.Sprintf("'%s %s' needs a person", buildinfo.BinaryName, command),
+		fmt.Sprintf("Remove the command from the job, or unset %s to run it as yourself.", envvar.ClientID),
+		nil,
+	)
+}
+
 func errAccountNotLoggedIn() error {
-	return fmt.Errorf("not logged in. Run '%s login' to authenticate", buildinfo.BinaryName)
-}
-
-type authError struct {
-	msg   string
-	cause error
-}
-
-func (e *authError) Error() string { return e.msg }
-
-func (e *authError) Unwrap() error { return e.cause }
-
-func msgReauthenticate() string {
-	return fmt.Sprintf("Run '%s login' to re-authenticate.", buildinfo.BinaryName)
+	return newCLIError(
+		"You're not signed in",
+		fmt.Sprintf("Run '%s login' to sign in.", buildinfo.BinaryName),
+		nil,
+	)
 }
 
 func errAuthSessionEnded(cause error) error {
-	return &authError{
-		msg:   "authentication failed: your session has ended. " + msgReauthenticate(),
-		cause: cause,
-	}
+	return newCLIError(
+		"Your session has ended",
+		msgFixSignIn(),
+		cause,
+	)
 }
 
 func errAuthNoRefreshToken(cause error) error {
-	return &authError{
-		msg:   "authentication failed: your session can't be renewed. " + msgReauthenticate(),
-		cause: cause,
-	}
+	return newCLIError(
+		"Your session can't be renewed",
+		msgFixSignIn(),
+		cause,
+	)
 }
 
 func errAuthFailed(cause error) error {
-	return &authError{
-		msg:   fmt.Sprintf("authentication failed: %s. %s", strings.TrimRight(cause.Error(), ". "), msgReauthenticate()),
-		cause: cause,
+	if unreachable := asUnreachable(cause); unreachable != nil {
+		return errServerUnreachable(unreachable)
 	}
+	return newCLIError(
+		"Signing in failed",
+		msgFixSignIn(),
+		cause,
+	)
+}
+
+func msgFixSignIn() string {
+	return fmt.Sprintf("Run '%s login' to sign in again.", buildinfo.BinaryName)
+}
+
+func msgFixAddAppScope(action string) string {
+	return fmt.Sprintf("Add the %s scope to the app in Settings > OAuth apps, then run the command again.", action)
+}
+
+func msgFixAskForPermission() string {
+	return "Ask an account administrator for access."
+}
+
+func msgFixRetryLater() string {
+	return "Wait a minute and run the command again. If it keeps failing, contact support."
+}
+
+func msgRequestFailedHeadline(status int) string {
+	switch {
+	case status == http.StatusUnauthorized:
+		return "Astropods didn't accept your sign-in"
+	case status == http.StatusForbidden:
+		return "You don't have permission to do this"
+	case status == http.StatusNotFound:
+		return "Astropods couldn't find what you asked for"
+	case status == http.StatusConflict:
+		return "The request conflicts with what's already there"
+	case status == http.StatusTooManyRequests:
+		return "Astropods is limiting requests"
+	case status >= http.StatusInternalServerError:
+		return "Astropods couldn't complete the request"
+	case status >= http.StatusBadRequest:
+		return "Astropods rejected the request"
+	default:
+		return "The request failed"
+	}
+}
+
+func errServerUnreachable(cause *url.Error) *cliError {
+	host := cause.URL
+	if u, err := url.Parse(cause.URL); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return newCLIError(
+		fmt.Sprintf("Can't reach Astropods at %s", host),
+		"Check your network connection and run the command again.",
+		cause,
+	)
+}
+
+func msgAppLacksScopeHeadline() string {
+	return "This app isn't allowed to do this"
+}
+
+func msgAppCommandUnsupportedHeadline() string {
+	return "This command can't run as an app"
+}
+
+func msgBillingSuspendedHeadline() string {
+	return "This account is suspended for billing"
 }
 
 func errAccountMismatch(specAccount, currentAccount string) error {
@@ -282,6 +382,13 @@ func errAccountMismatch(specAccount, currentAccount string) error {
 
 func errBlueprintPushPermissionCheck(account, name string, cause error) error {
 	return fmt.Errorf("could not check permission to push Blueprint %q to account %q: %w", name, account, cause)
+}
+
+func errCLIUpgradeRequired(serverMsg string) error {
+	if serverMsg != "" {
+		return fmt.Errorf("%s\nRun '%s upgrade' to update", serverMsg, buildinfo.BinaryName)
+	}
+	return fmt.Errorf("CLI version %s is too old. Run '%s upgrade' to update", buildinfo.Version, buildinfo.BinaryName)
 }
 
 func errBlueprintPushPermissionVerdict(account, name string, status int) error {
@@ -359,7 +466,7 @@ func errServerStatus(status int, summary string) error {
 }
 
 func errRegistrationUnauthorized(summary string) error {
-	return fmt.Errorf("%w\n%s", errServerStatus(http.StatusUnauthorized, summary), msgReauthenticate())
+	return newCLIError(msgRequestFailedHeadline(http.StatusUnauthorized), msgFixSignIn(), serverSentence(summary))
 }
 
 func msgPrivateVisibilityExistingDeploymentsWarning() string {
@@ -489,6 +596,54 @@ func msgEvalReviewSaved(traceID string, evaluators int, datasetRequested, datase
 		msg += " Dataset item not updated."
 	}
 	return msg
+}
+
+func errEvalConfigureAutoAddValue(value string) error {
+	return fmt.Errorf("--auto-add must be on or off, got %q", value)
+}
+
+func errEvalConfigureMinConfidence(value string) error {
+	return fmt.Errorf("--auto-add-min-confidence must be a number from 0 to 1, got %q", value)
+}
+
+func errEvalConfigureOffWithSettings() error {
+	return fmt.Errorf("--auto-add off can't be combined with other --auto-add-* flags")
+}
+
+func errEvalConfigureAutoAddIsOff(target string) error {
+	return fmt.Errorf("auto-add is off for %s; add --auto-add on to turn it on with these settings", target)
+}
+
+func errEvalConfigureAutoRunValue(value string) error {
+	return fmt.Errorf("--auto-run must be on or off, got %q", value)
+}
+
+func errEvalConfigureSampleRate(value string) error {
+	return fmt.Errorf("--auto-run-sample-rate must be a number greater than 0 and at most 1, got %q", value)
+}
+
+func errEvalConfigureDailyCap(value string) error {
+	return fmt.Errorf("--auto-run-daily-cap must be a whole number of at least 1, got %q", value)
+}
+
+func errEvalConfigureAutoRunOffWithSettings() error {
+	return fmt.Errorf("--auto-run off can't be combined with other --auto-run-* flags")
+}
+
+func errEvalConfigureAutoRunIsOff(target string) error {
+	return fmt.Errorf("auto-run is off for %s; add --auto-run on to turn it on with these settings", target)
+}
+
+func errEvalConfigureAutoRunNotSaved(target string, err error) error {
+	return fmt.Errorf("auto-add was saved for %s, but auto-run was not: %w", target, err)
+}
+
+func errEvalConfigureAutoRunNeedsSampleRate(target string) error {
+	return fmt.Errorf("auto-run has no sample rate for %s yet; add --auto-run-sample-rate, for example 0.1", target)
+}
+
+func errEvalConfigureInvalid(message string) error {
+	return fmt.Errorf("settings rejected: %s", message)
 }
 
 func errDatasetNotFound(name string) error {
@@ -654,7 +809,7 @@ func errAgentCoreOnlyFlags(flags []string) error {
 
 func errAgentCoreDeployTakesNoName(name, specName string) error {
 	return fmt.Errorf(
-		"cannot deploy %q: this spec sets agent.annotations.runtime: agentcore, which deploys %q from the local spec. Drop the name, or pass -f to select another spec",
+		"cannot deploy %q: this spec sets agent.annotations.runtime: agentcore, which deploys %q from the local spec. Drop the name, or run the deploy from the directory of the spec you want",
 		name, specName,
 	)
 }
@@ -762,10 +917,6 @@ func errUnknownUsageMetric(metric string) error {
 
 func msgUsageControlsSaved(metric string) string {
 	return fmt.Sprintf("Usage controls saved for %s", metric)
-}
-
-func errGrantNeedsAdapterOnRedeploy() error {
-	return fmt.Errorf("--grant needs --adapter on redeploy: grants alone would reset the deployment's adapters")
 }
 
 func msgWorkloadIssueLine(workload, component, phase, message string) string {
@@ -1293,4 +1444,355 @@ func errMCPMissingInput(name string) error {
 
 func errMCPInputNotObject() error {
 	return errors.New("tool arguments must be a JSON object")
+}
+
+func errAccessInvalidSubject(iface, subject string) error {
+	return fmt.Errorf("invalid --%s subject %q: expected anyone, user=<user id>, org=<account name>, or audience=<audience arn>", iface, subject)
+}
+
+func msgAccessNoGrants() string {
+	return "members of the agent's account (no grants set)"
+}
+
+func errEnvRepeatNeedsDeployFile() error {
+	return fmt.Errorf("--env names one environment; repeat it only with -f astropods.deploy.yml")
+}
+
+func errReadDeployFile(path string, err error) error {
+	return fmt.Errorf("could not read %s: %w", path, err)
+}
+
+func errInvalidDeployFile(path string, err error) error {
+	return fmt.Errorf("%s: %w", path, err)
+}
+
+func errDeployFileTakesNoName(name string) error {
+	return fmt.Errorf(
+		"-f deploys the blueprint in the astropods.yml beside the file, so it takes no name; remove %q", name,
+	)
+}
+
+func errDeployFileFlags(flags []string) error {
+	return fmt.Errorf(
+		"cannot use %s with -f: the deploy file sets those; change them in the file",
+		strings.Join(flags, ", "),
+	)
+}
+
+func errDeployFileNoSpec(dir string) error {
+	return fmt.Errorf("no astropods.yml beside the deploy file in %s; -f deploys the blueprint that file names", dir)
+}
+
+func errDeployFileUnknownEnv(env, path string, available []string) error {
+	return fmt.Errorf("%s has no environment %q (environments: %s)", path, env, strings.Join(available, ", "))
+}
+
+func errDeployFileSecretLiteral(variable string) error {
+	return fmt.Errorf("variable %s is a secret, so the deploy file must reference it: %s: { ref: NAME }", variable, variable)
+}
+
+func errDeployFileFailed(failed []string, total int) error {
+	return fmt.Errorf("%d of %d environments failed to deploy: %s", len(failed), total, strings.Join(failed, ", "))
+}
+
+func msgDeployFileEnvironmentFailed(env string, err error) string {
+	return fmt.Sprintf("%s: %v", env, err)
+}
+
+func msgDeployFilePlan(plan deployPlan) string {
+	bold := func(s string) string { return colorBold + s + colorReset }
+	faint := func(s string) string { return colorDim + s + colorReset }
+	changed := func(before, after string) string {
+		if before == "" {
+			before = "none"
+		}
+		return faint(before+" →") + " " + bold(after)
+	}
+	kept := append([]string(nil), plan.Kept...)
+
+	type line struct{ label, value string }
+	var lines []line
+	switch {
+	case plan.New:
+		lines = append(lines, line{"Build", bold(plan.Build.After) + "  " + faint("latest registered")})
+	case plan.Build.Before == plan.Build.After && plan.Latest != "":
+		lines = append(lines, line{"Build", faint(plan.Build.After) + "  " + faint("kept, "+plan.Latest+" is newer: use --build "+plan.Latest)})
+	case plan.Build.Before == plan.Build.After && !plan.Pinned:
+		lines = append(lines, line{"Build", faint(plan.Build.After) + "  " + faint("kept, the latest build")})
+	case plan.Build.Before == plan.Build.After:
+		lines = append(lines, line{"Build", faint(plan.Build.After) + "  " + faint("unchanged")})
+	default:
+		lines = append(lines, line{"Build", changed(plan.Build.Before, plan.Build.After)})
+	}
+	for _, r := range plan.Rows {
+		after := r.After
+		if after == "" {
+			after = "none"
+		}
+		if !plan.New && !r.NotCompared && r.Before == r.After {
+			kept = append(kept, strings.TrimSpace(strings.ToLower(r.Label)+" "+r.Key))
+			continue
+		}
+		value := bold(after)
+		if !plan.New && !r.NotCompared {
+			value = changed(r.Before, after)
+		}
+		if r.Key != "" {
+			value = r.Key + "  " + value
+		}
+		lines = append(lines, line{r.Label, value})
+	}
+
+	var resources []deployPlanResource
+	for _, r := range plan.Resources {
+		if r.Before != nil && *r.Before == r.After {
+			kept = append(kept, r.Name+" sizing")
+			continue
+		}
+		resources = append(resources, r)
+	}
+
+	width := 0
+	for _, l := range lines {
+		width = max(width, len(l.label))
+	}
+	width += 3
+	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(w-len(s), 0)) }
+
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString("    " + pad(l.label, width) + l.value + "\n")
+	}
+
+	if len(resources) > 0 {
+		cell := func(before *deployPlanSizing, get func(deployPlanSizing) string, after deployPlanSizing) (plain, styled string) {
+			a := get(after)
+			if a == "" {
+				a = "-"
+			}
+			if before == nil || get(*before) == get(after) {
+				if a == "-" {
+					return a, faint(a)
+				}
+				return a, bold(a)
+			}
+			bv := get(*before)
+			if bv == "" {
+				bv = "-"
+			}
+			return bv + " → " + a, faint(bv+" →") + " " + bold(a)
+		}
+		type column struct {
+			title string
+			get   func(deployPlanSizing) string
+		}
+		columns := []column{
+			{"SIZING", func(s deployPlanSizing) string { return s.Mode }},
+			{"CPU", func(s deployPlanSizing) string { return s.CPU }},
+			{"MEMORY", func(s deployPlanSizing) string { return s.Memory }},
+		}
+		optional := []column{
+			{"HA", func(s deployPlanSizing) string { return s.HA }},
+			{"STORAGE", func(s deployPlanSizing) string { return s.Storage }},
+		}
+		for _, c := range optional {
+			if slices.ContainsFunc(resources, func(r deployPlanResource) bool {
+				return c.get(r.After) != "" || (r.Before != nil && c.get(*r.Before) != "")
+			}) {
+				columns = append(columns, c)
+			}
+		}
+		nameWidth := len("NAME")
+		for _, r := range resources {
+			nameWidth = max(nameWidth, len(r.Name))
+		}
+		widths := make([]int, len(columns))
+		cells := make([][][2]string, len(resources))
+		for i, r := range resources {
+			cells[i] = make([][2]string, len(columns))
+			for j, c := range columns {
+				plain, styled := cell(r.Before, c.get, r.After)
+				cells[i][j] = [2]string{plain, styled}
+				widths[j] = max(widths[j], len([]rune(plain)), len(c.title))
+			}
+		}
+		const gap = "   "
+		padTo := func(plain, styled string, w int) string {
+			return styled + strings.Repeat(" ", max(w-len([]rune(plain)), 0)) + gap
+		}
+		b.WriteString("\n    " + pad("NAME", nameWidth) + gap)
+		for j, c := range columns {
+			b.WriteString(padTo(c.title, c.title, widths[j]))
+		}
+		b.WriteString("\n")
+		for i, r := range resources {
+			b.WriteString("    " + pad(r.Name, nameWidth) + gap)
+			for j := range columns {
+				b.WriteString(padTo(cells[i][j][0], cells[i][j][1], widths[j]))
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	if len(kept) > 0 {
+		heading := "Kept: "
+		if plan.New {
+			heading = "Defaults: "
+		}
+		b.WriteString("\n    " + faint(heading+strings.Join(kept, ", ")) + "\n")
+	}
+	return strings.Join(trimLineEnds(strings.Split(b.String(), "\n")), "\n")
+}
+
+func trimLineEnds(lines []string) []string {
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	return lines
+}
+
+func msgDeployFileNothingDeployed(total int) string {
+	return fmt.Sprintf("Dry run: checked %s. Nothing was deployed.", plural(total, "environment"))
+}
+
+func errSandboxAgentUnknown(err error) error {
+	return newCLIError(
+		"No agent to find a dev session for",
+		fmt.Sprintf("Run '%s sandbox' in your agent's directory, or pass --agent.", buildinfo.BinaryName),
+		err,
+	)
+}
+
+func errSandboxNoDevSession(agent string) error {
+	return newCLIError(
+		fmt.Sprintf("You have no dev session for %s", agent),
+		fmt.Sprintf("Start one with '%s dev' in another terminal, then try again.", buildinfo.BinaryName),
+		nil,
+	)
+}
+
+func errSandboxListFailed(err error) error {
+	return newCLIError("Listing the dev session's sandboxes failed", "", err)
+}
+
+func msgSandboxNoneYet(agent string) string {
+	return fmt.Sprintf("%s has no sandboxes yet. The agent creates one when it first attaches.", agent)
+}
+
+func errSandboxShellNoSandbox(agent string) error {
+	return newCLIError(
+		fmt.Sprintf("%s has no open sandboxes", agent),
+		"Use the agent until it attaches a sandbox, then try again.",
+		nil,
+	)
+}
+
+func errSandboxShellWhich(names []string) error {
+	return newCLIError(
+		"There is more than one sandbox",
+		fmt.Sprintf("Name one: '%s sandbox shell <name>'. The sandboxes are %s.", buildinfo.BinaryName, strings.Join(names, ", ")),
+		nil,
+	)
+}
+
+func errSandboxShellNotFound() error {
+	return newCLIError(
+		"The shell could not open",
+		fmt.Sprintf("Check the name with '%s sandbox list', and that '%s dev' is still running.", buildinfo.BinaryName, buildinfo.BinaryName),
+		nil,
+	)
+}
+
+func errSandboxShellConnect(err error) error {
+	return newCLIError("Connecting to the sandbox's shell failed", "", err)
+}
+
+func msgSandboxListTruncated(shown, total int) string {
+	return fmt.Sprintf("Showing the %d most recent of %d sandboxes.", shown, total)
+}
+
+func errDeploymentSandboxShellNotFound() error {
+	return newCLIError(
+		"The shell could not open",
+		fmt.Sprintf("Check the name with '%s sandbox list' and the same agent flags.", buildinfo.BinaryName),
+		nil,
+	)
+}
+
+func errSandboxShellForbidden() error {
+	return newCLIError(
+		"You can't open a shell on this agent's sandboxes",
+		"Ask an account admin for operate access to the agent.",
+		nil,
+	)
+}
+
+func errInsightsDays(days int) error {
+	return fmt.Errorf("--days must be 7, 14, 30, or 90, not %d", days)
+}
+
+func errInsightsLimit(max int) error {
+	return fmt.Errorf("--limit must be from 1 to %d", max)
+}
+
+func errInsightsOffset() error {
+	return fmt.Errorf("--offset must not be negative")
+}
+
+func errInsightsNoRange(days int) error {
+	return fmt.Errorf("the server returned no %d-day Insights range", days)
+}
+
+func errInsightsForbidden(account string) error {
+	return newCLIError(
+		fmt.Sprintf("You can't read Insights for %q", account),
+		"Ask an account admin for access to Insights.",
+		nil,
+	)
+}
+
+func msgInsightsWindow(days int, from, to string) string {
+	if from == "" || to == "" {
+		return fmt.Sprintf("Last %d complete days", days)
+	}
+	return fmt.Sprintf("Last %d complete days, %s to %s", days, from, to)
+}
+
+// msgInsightsChange is the change from the period before, or "" when the
+// server reports none.
+func msgInsightsChange(pct *float64) string {
+	if pct == nil {
+		return ""
+	}
+	return fmt.Sprintf("  (%+.0f%% from the period before)", *pct)
+}
+
+func msgInsightsNoSpend() string {
+	return "No spend in this period."
+}
+
+func msgInsightsDailyTopFive() string {
+	return "Shows the five agents that spent the most in the period, as on the Insights chart."
+}
+
+func msgInsightsMore(shown, total int) string {
+	return fmt.Sprintf("Showing %d of %d. Use --offset %d for the next page.", shown, total, shown)
+}
+
+// msgPushSuccess is the summary after a push: what was pushed, where to view
+// it, and the command that deploys it.
+func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
+	bold := func(s string) string { return colorBold + s + colorReset }
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n%s✓%s Pushed %s\n\n", colorGreen, colorReset, bold(name))
+	rows := [][2]string{{"Build", build}}
+	if visibility != "" {
+		rows = append(rows, [2]string{"Visibility", visibility})
+	}
+	rows = append(rows, [2]string{"View", url})
+	for _, r := range rows {
+		fmt.Fprintf(&b, "    %-13s%s\n", r[0], bold(r[1]))
+	}
+	fmt.Fprintf(&b, "\n    %sDeploy it:%s  %s\n\n", colorDim, colorReset, deployCommand)
+	return b.String()
 }

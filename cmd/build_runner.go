@@ -87,23 +87,10 @@ func runBuild(ctx context.Context, specPath, agentName, tag string, platforms []
 		if astroSpec.Agent.Build == nil && astroSpec.Agent.Image != "" {
 			fmt.Printf("%s→%s Skipping %s[agent]%s using image: %s%s%s\n", colorCyan, colorReset, colorDim, colorReset, colorDim, astroSpec.Agent.Image, colorReset)
 		}
-		for name, model := range astroSpec.Models {
-			if model.Container == nil || model.Container.Build == nil {
-				resolved := model.ResolvedContainer()
-				if resolved.Image != "" {
-					fmt.Printf("%s→%s Skipping %s[model: %s]%s using image: %s%s%s\n", colorCyan, colorReset, colorDim, name, colorReset, colorDim, resolved.Image, colorReset)
-				}
-			}
-		}
 		for name, knowledge := range astroSpec.Knowledge {
 			container := knowledge.ResolvedContainer()
 			if container.Build == nil && container.Image != "" {
 				fmt.Printf("%s→%s Skipping %s[knowledge: %s]%s using image: %s%s%s\n", colorCyan, colorReset, colorDim, name, colorReset, colorDim, container.Image, colorReset)
-			}
-		}
-		for name, tool := range astroSpec.Integrations {
-			if (tool.Container == nil || tool.Container.Build == nil) && tool.Container != nil && tool.Container.Image != "" {
-				fmt.Printf("%s→%s Skipping %s[integration: %s]%s using image: %s%s%s\n", colorCyan, colorReset, colorDim, name, colorReset, colorDim, tool.Container.Image, colorReset)
 			}
 		}
 		for name, ingestion := range astroSpec.Ingestion {

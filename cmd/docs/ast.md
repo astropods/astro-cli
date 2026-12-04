@@ -49,9 +49,9 @@ name: my-agent
 It declares:
 
 - **agent** — Agent runtime: build (e.g. `context: .`, `dockerfile: Dockerfile`) or a pre-built `image`.
-- **models** (optional) — Self-hosted models.
+- **models** (optional) — Models the agent calls, each through a provider such as `anthropic` or `gateway`.
 - **knowledge** (optional) — Vector stores, KV stores, graph DBs; pre-built images (e.g. Qdrant, Redis) or custom builds.
-- **integrations** — Services needed to run the agent. Credentials from `ast project configure`.
+- **integrations** — Services the agent calls through a provider such as `github`. Credentials from `ast project configure`.
 - **interfaces** — How users talk to the agent: `web` (local UI), Slack, HTTP APIs. Config from `ast project configure`.
 - **ingestion** (optional) — Data pipelines with cron, manual, or startup triggers.
 

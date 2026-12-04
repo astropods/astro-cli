@@ -32,7 +32,6 @@ func runAgentRedeploy(cmd *cobra.Command, args []string) error {
 	}
 
 	adapters, _ := cmd.Flags().GetStringArray("adapter")
-	grants, _ := cmd.Flags().GetStringArray("grant")
 	build, _ := cmd.Flags().GetString("build")
 	latest, _ := cmd.Flags().GetBool("latest")
 	clusterID, _ := cmd.Flags().GetString("cluster")
@@ -54,12 +53,10 @@ func runAgentRedeploy(cmd *cobra.Command, args []string) error {
 	// Slack. Sending nil leaves the stored adapters untouched.
 	var iface *deployTemplateInterfaces
 	if len(adapters) > 0 {
-		iface, err = buildDeployInterfaces(adapters, grants)
+		iface, err = buildDeployInterfaces(adapters)
 		if err != nil {
 			return err
 		}
-	} else if len(grants) > 0 {
-		return errGrantNeedsAdapterOnRedeploy()
 	}
 
 	vars, err := parseDeployVarsFromCmd(cmd)
@@ -93,7 +90,7 @@ func runAgentRedeploy(cmd *cobra.Command, args []string) error {
 	}
 
 	// The URL account scopes knowledge bindings; the server finds the publisher from the deployment.
-	return runDeployWithRequest(cmd, at, verbose, at.Account, dep.Name, dep.DisplayName, nil, req, dryRun)
+	return runDeployWithRequest(cmd, at, verbose, at.Account, dep.Name, dep.DisplayName, nil, req, dryRun, nil)
 }
 
 func latestDeploymentBuild(cmd *cobra.Command, at AccountToken, dep *agentDeployment, verbose bool) (string, error) {
