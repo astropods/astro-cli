@@ -401,7 +401,6 @@ var (
 	machineAccount   string
 )
 
-// machineAccountToken resolves the account an app is bound to from GET /api/v1/me.
 // envOnlyToken returns ASTRO_ACCESS_TOKEN when it is the only credential: no
 // stored login exists, as in a hosted MCP server's child process. With a stored
 // login, the token keeps its old meaning and the account comes from the profile.
@@ -453,6 +452,7 @@ func envTokenAccountToken(token string) (AccountToken, error) {
 	return AccountToken{Account: envTokenAccount, Token: token, ExpiresAt: expiresAt}, nil
 }
 
+// machineAccountToken resolves the account an app is bound to from GET /api/v1/me.
 func machineAccountToken(ctx context.Context) (AccountToken, error) {
 	token, err := machineToken(ctx, false)
 	if err != nil {
