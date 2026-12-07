@@ -1415,7 +1415,7 @@ func msgGatewayToolAlready(name string, enabled bool) string {
 }
 
 func msgGatewayNoExclusions(account string) string {
-	return fmt.Sprintf("The AI Gateway collects usage from everyone in %s.", account)
+	return fmt.Sprintf("No one in %s is excluded from prompt and tool call collection.", account)
 }
 
 func msgGatewayExclusionChanged(email string, added bool) string {

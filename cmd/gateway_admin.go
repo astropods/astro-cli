@@ -443,7 +443,7 @@ func changeGatewayTools(ctx context.Context, w io.Writer, c gatewayAdminContext,
 func newGatewayExclusionsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "exclusions",
-		Short: "List the people the AI Gateway doesn't collect usage from",
+		Short: "List the people whose prompts and tool calls the AI Gateway doesn't collect",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := gatewayAdmin(cmd)
@@ -481,7 +481,7 @@ func newGatewayExclusionsCmd() *cobra.Command {
 func newGatewayExclusionsChangeCmd(add bool) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <email>...",
-		Short: "Stop collecting usage from people, by email",
+		Short: "Stop collecting prompts and tool calls from people, by email",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := gatewayAdmin(cmd)
@@ -493,7 +493,7 @@ func newGatewayExclusionsChangeCmd(add bool) *cobra.Command {
 	}
 	if !add {
 		cmd.Use = "remove <email>..."
-		cmd.Short = "Collect usage from people again, by email"
+		cmd.Short = "Collect prompts and tool calls from people again, by email"
 	}
 	addGatewayAccountFlag(cmd)
 	return cmd
