@@ -96,7 +96,7 @@ func TestMCPLeafCommandsSkipAliasesAndHidden(t *testing.T) {
 }
 
 func TestMCPEveryServedCommandBuildsATool(t *testing.T) {
-	tools, err := buildMCPTools(rootCmd, false)
+	tools, err := buildMCPTools(rootCmd, false, false)
 	require.NoError(t, err, "a served command's positional collides with a flag; set args in mcpPolicies")
 
 	var want, got []string
@@ -112,9 +112,9 @@ func TestMCPEveryServedCommandBuildsATool(t *testing.T) {
 }
 
 func TestMCPReadOnlyRegistersOnlyReadTools(t *testing.T) {
-	all, err := buildMCPTools(rootCmd, false)
+	all, err := buildMCPTools(rootCmd, false, false)
 	require.NoError(t, err)
-	readOnly, err := buildMCPTools(rootCmd, true)
+	readOnly, err := buildMCPTools(rootCmd, true, false)
 	require.NoError(t, err)
 
 	var want, got []string
@@ -134,7 +134,7 @@ func TestMCPReadOnlyRegistersOnlyReadTools(t *testing.T) {
 }
 
 func TestMCPToolAnnotationsFollowPolicyClass(t *testing.T) {
-	tools, err := buildMCPTools(rootCmd, false)
+	tools, err := buildMCPTools(rootCmd, false, false)
 	require.NoError(t, err)
 	byName := map[string]mcpTool{}
 	for _, tool := range tools {

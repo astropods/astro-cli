@@ -281,6 +281,9 @@ func getCurrentAccountToken(ctx context.Context) (AccountToken, error) {
 	if auth.UsesMachineCredentials() {
 		return machineAccountToken(ctx)
 	}
+	if token, ok := envOnlyToken(); ok {
+		return envTokenAccountToken(token)
+	}
 	account, err := accountNewStorage().GetCurrentAccount()
 	if err != nil {
 		return AccountToken{}, errAccountNotLoggedIn()
@@ -316,6 +319,9 @@ func accountToken(ctx context.Context, account string, force bool) (string, erro
 	}
 	if auth.UsesMachineCredentials() {
 		return machineToken(ctx, force)
+	}
+	if token, ok := envOnlyToken(); ok {
+		return token, nil
 	}
 	storage := accountNewStorage()
 	profile, err := storage.GetCurrentProfile()
@@ -396,6 +402,57 @@ var (
 )
 
 // machineAccountToken resolves the account an app is bound to from GET /api/v1/me.
+// envOnlyToken returns ASTRO_ACCESS_TOKEN when it is the only credential: no
+// stored login exists, as in a hosted MCP server's child process. With a stored
+// login, the token keeps its old meaning and the account comes from the profile.
+func envOnlyToken() (string, bool) {
+	token := auth.GetEnvAccessToken()
+	if token == "" {
+		return "", false
+	}
+	if _, err := accountNewStorage().GetCurrentProfile(); err == nil {
+		return "", false
+	}
+	return token, true
+}
+
+var (
+	envTokenAccountMu sync.Mutex
+	envTokenAccount   string
+)
+
+// envTokenAccountToken resolves the account for an env-only token from
+// GET /api/v1/me: ASTRO_ACCOUNT when set, else the token's only account. A
+// delegated app's token has exactly one, the app's account.
+func envTokenAccountToken(token string) (AccountToken, error) {
+	envTokenAccountMu.Lock()
+	defer envTokenAccountMu.Unlock()
+	if envTokenAccount == "" {
+		accounts, err := fetchUserAccounts(accountBaseURL(), token)
+		if err != nil {
+			return AccountToken{}, errEnvTokenAccountLookup(err)
+		}
+		override := strings.TrimSpace(os.Getenv(envvar.Account))
+		switch {
+		case override != "":
+			for _, a := range accounts {
+				if strings.EqualFold(a.Name, override) {
+					envTokenAccount = a.Name
+				}
+			}
+			if envTokenAccount == "" {
+				return AccountToken{}, errEnvTokenAccountNotFound(override)
+			}
+		case len(accounts) == 1:
+			envTokenAccount = accounts[0].Name
+		default:
+			return AccountToken{}, errEnvTokenAccountAmbiguous(len(accounts))
+		}
+	}
+	expiresAt, _ := auth.ParseJWTExpiry(token)
+	return AccountToken{Account: envTokenAccount, Token: token, ExpiresAt: expiresAt}, nil
+}
+
 func machineAccountToken(ctx context.Context) (AccountToken, error) {
 	token, err := machineToken(ctx, false)
 	if err != nil {

@@ -45,6 +45,7 @@ Add it to Claude Code:
 func init() {
 	mcpCmd.Flags().Bool("read-only", false, "Serve only tools that read, never ones that change anything")
 	mcpCmd.Flags().String("account", "", "Run every tool in this account instead of the current one")
+	mcpCmd.Flags().String("http", "", "Serve streamable HTTP on this address, such as 127.0.0.1:8090, for a hosted server. Each request runs as its own bearer token, never as a stored login")
 	rootCmd.AddCommand(mcpCmd)
 }
 
@@ -58,6 +59,9 @@ var mcpExecutable = os.Executable
 func runMCP(cmd *cobra.Command, _ []string) error {
 	readOnly, _ := cmd.Flags().GetBool("read-only")
 	account, _ := cmd.Flags().GetString("account")
+	if addr, _ := cmd.Flags().GetString("http"); addr != "" {
+		return runMCPHTTP(cmd, addr, readOnly)
+	}
 
 	if account != "" {
 		if err := os.Setenv(envvar.Account, account); err != nil {
@@ -75,7 +79,7 @@ func runMCP(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	tools, err := buildMCPTools(rootCmd, readOnly)
+	tools, err := buildMCPTools(rootCmd, readOnly, false)
 	if err != nil {
 		return err
 	}
@@ -86,11 +90,15 @@ func runMCP(cmd *cobra.Command, _ []string) error {
 }
 
 func newMCPServer(tools []mcpTool, runner mcpRunner, account string) *mcp.Server {
+	return newMCPServerWithInstructions(tools, runner, msgMCPInstructions(account))
+}
+
+func newMCPServerWithInstructions(tools []mcpTool, runner mcpRunner, instructions string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "astropods",
 		Title:   "Astropods",
 		Version: buildinfo.Version,
-	}, &mcp.ServerOptions{Instructions: msgMCPInstructions(account)})
+	}, &mcp.ServerOptions{Instructions: instructions})
 	for _, t := range tools {
 		server.AddTool(t.tool, mcpToolHandler(t, runner))
 	}
@@ -169,7 +177,10 @@ func mcpAliasKey(c *cobra.Command) (string, bool) {
 	return fmt.Sprintf("%s/%x", c.Name(), handler), true
 }
 
-func buildMCPTools(root *cobra.Command, readOnly bool) ([]mcpTool, error) {
+// buildMCPTools builds a tool for each command the policies serve. hosted drops
+// the commands that read or change the local machine, and the dir input, since
+// a hosted server has no project checkout.
+func buildMCPTools(root *cobra.Command, readOnly, hosted bool) ([]mcpTool, error) {
 	var tools []mcpTool
 	for _, c := range mcpLeafCommands(root) {
 		policy, ok := mcpPolicies[mcpCommandKey(c)]
@@ -179,7 +190,13 @@ func buildMCPTools(root *cobra.Command, readOnly bool) ([]mcpTool, error) {
 		if readOnly && policy.class != mcpRead {
 			continue
 		}
+		if hosted && policy.local {
+			continue
+		}
 		t, err := buildMCPTool(c, policy)
+		if err == nil && hosted {
+			delete(t.tool.InputSchema.(*jsonschema.Schema).Properties, mcpDirProperty)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -426,6 +443,10 @@ type mcpRunner interface {
 
 type mcpExecRunner struct {
 	executable string
+	// hosted runs each command as the request's bearer token, in hostedDir,
+	// with no stored login to fall back on.
+	hosted    bool
+	hostedDir string
 }
 
 func (r *mcpExecRunner) run(ctx context.Context, args []string, dir string, timeout time.Duration, onStderrLine func(string)) mcpRunResult {
@@ -438,6 +459,13 @@ func (r *mcpExecRunner) run(ctx context.Context, args []string, dir string, time
 		envvar.Via+"=mcp",
 		"NO_COLOR=1",
 	)
+	if r.hosted {
+		if mcpCallerToken(ctx) == "" {
+			return mcpRunResult{exitErr: errMCPNoCallerToken()}
+		}
+		child.Dir = r.hostedDir
+		child.Env = mcpHostedEnv(os.Environ(), mcpCallerToken(ctx), r.hostedDir)
+	}
 	child.WaitDelay = 5 * time.Second
 
 	var stdout bytes.Buffer
@@ -500,6 +528,9 @@ func mcpToolHandler(t mcpTool, runner mcpRunner) mcp.ToolHandler {
 			}
 		}
 
+		if token, ok := mcpBearerToken(req); ok {
+			ctx = withMCPCallerToken(ctx, token)
+		}
 		res := runner.run(ctx, args, dir, t.timeout, onLine)
 		return mcpResult(t, args, res), nil
 	}
