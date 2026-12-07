@@ -1365,6 +1365,33 @@ func msgMCPInstructions(account string) string {
 		"If a tool says the user is not logged in, ask them to run '%[1]s login' in a terminal.", buildinfo.BinaryName, scope)
 }
 
+func msgMCPServingHTTP(tools int, addr string) string {
+	return fmt.Sprintf("%s mcp: serving %d tools over HTTP on %s; each request runs as its bearer token", buildinfo.BinaryName, tools, addr)
+}
+
+func msgMCPHostedInstructions() string {
+	return fmt.Sprintf("Each tool runs one %s command as the signed-in user, through the app they connected. "+
+		"It can do only what both the user and the app's scopes allow; a refusal names the missing permission. "+
+		"Tools return JSON when the command supports it. "+
+		"A command that would prompt fails instead, so pass every value as an input.", buildinfo.BinaryName)
+}
+
+func errEnvTokenAccountLookup(err error) error {
+	return fmt.Errorf("could not read the accounts for %s: %w", envvar.AccessToken, err)
+}
+
+func errEnvTokenAccountNotFound(account string) error {
+	return fmt.Errorf("%s is %q, but the token in %s cannot reach that account", envvar.Account, account, envvar.AccessToken)
+}
+
+func errEnvTokenAccountAmbiguous(n int) error {
+	return fmt.Errorf("the token in %s reaches %d accounts; set %s to choose one", envvar.AccessToken, n, envvar.Account)
+}
+
+func errMCPNoCallerToken() error {
+	return errors.New("this hosted server runs a tool only as the request's bearer token, and the request had none")
+}
+
 func msgMCPPositionalDescription(name string) string {
 	return fmt.Sprintf("Positional argument <%s>", name)
 }

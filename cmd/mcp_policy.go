@@ -17,6 +17,9 @@ type mcpPolicy struct {
 	args         string
 	timeout      time.Duration
 	excludeFlags []string
+	// local marks a command that reads or changes the local machine (a project
+	// checkout, Docker, or local state). A hosted server does not serve it.
+	local bool
 }
 
 const (
@@ -53,19 +56,19 @@ var mcpPolicies = map[string]mcpPolicy{
 	"env list":              {class: mcpRead},
 	"eval get":              {class: mcpRead},
 	"eval status":           {class: mcpRead},
-	"eval validate":         {class: mcpRead},
-	"gateway devices":       {class: mcpRead},
-	"gateway status":        {class: mcpRead},
+	"eval validate":         {class: mcpRead, local: true},
+	"gateway devices":       {class: mcpRead, local: true},
+	"gateway status":        {class: mcpRead, local: true},
 	"insights agents":       {class: mcpRead},
 	"insights daily":        {class: mcpRead},
 	"insights people":       {class: mcpRead},
 	"insights summary":      {class: mcpRead},
 	"knowledge list":        {class: mcpRead},
 	"knowledge status":      {class: mcpRead},
-	"project list":          {class: mcpRead},
+	"project list":          {class: mcpRead, local: true},
 	"secrets get":           {class: mcpRead},
 	"secrets list":          {class: mcpRead},
-	"spec validate":         {class: mcpRead},
+	"spec validate":         {class: mcpRead, local: true},
 	"whoami":                {class: mcpRead},
 
 	"agent access set":         {class: mcpWrite},
@@ -75,21 +78,21 @@ var mcpPolicies = map[string]mcpPolicy{
 	"agent resume":             {class: mcpWrite},
 	"agent trigger":            {class: mcpWrite},
 	"billing set":              {class: mcpWrite},
-	"blueprint build":          {class: mcpWrite, timeout: mcpLongTimeout},
+	"blueprint build":          {class: mcpWrite, local: true, timeout: mcpLongTimeout},
 	"blueprint builds rebuild": {class: mcpWrite, excludeFlags: []string{"tail"}},
 	"blueprint deploy":         {class: mcpWrite, args: "<blueprint>", timeout: mcpLongTimeout, excludeFlags: []string{"secret"}},
-	"blueprint push":           {class: mcpWrite, timeout: mcpLongTimeout},
+	"blueprint push":           {class: mcpWrite, local: true, timeout: mcpLongTimeout},
 	"blueprint set":            {class: mcpWrite},
 	"dataset add":              {class: mcpWrite},
 	"dataset edit":             {class: mcpWrite},
 	"env create":               {class: mcpWrite},
 	"env rename":               {class: mcpWrite},
 	"eval configure":           {class: mcpWrite},
-	"eval push":                {class: mcpWrite},
+	"eval push":                {class: mcpWrite, local: true},
 	"eval review":              {class: mcpWrite},
 	"eval run":                 {class: mcpWrite},
-	"project trigger":          {class: mcpWrite, timeout: mcpLongTimeout},
-	"secrets import":           {class: mcpWrite},
+	"project trigger":          {class: mcpWrite, local: true, timeout: mcpLongTimeout},
+	"secrets import":           {class: mcpWrite, local: true},
 
 	"agent delete":      {class: mcpDestructive},
 	"blueprint archive": {class: mcpDestructive},
