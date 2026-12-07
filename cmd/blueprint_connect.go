@@ -215,6 +215,12 @@ func resolveConnectTarget(opts connectOptions, dir string) (connectTarget, error
 		if target.SubPath, err = gitrepo.RepoPrefix(dir); err != nil {
 			return connectTarget{}, errConnectNoRemote(err)
 		}
+		// dir is empty when no spec file was found here. Below the repository
+		// root the current directory is then only a guess at the agent's, so
+		// refuse as the other spec-reading commands do.
+		if dir == "" && target.SubPath != "" {
+			return connectTarget{}, errConnectNoSpecHere(target.SubPath)
+		}
 	}
 	if target.Branch == "" {
 		if target.Branch, err = gitrepo.CurrentBranch(dir); err != nil {

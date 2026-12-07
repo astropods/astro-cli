@@ -1053,6 +1053,14 @@ func errConnectNoRemote(cause error) error {
 	)
 }
 
+func errConnectNoSpecHere(dir string) error {
+	return newCLIError(
+		fmt.Sprintf("There's no astropods.yml in %s", dir),
+		"Run this in the directory that holds astropods.yml, or pass --path with the directory to connect.",
+		nil,
+	)
+}
+
 func errConnectNotGitHub(remote string) error {
 	return newCLIError(
 		"Astropods builds only from GitHub repositories",

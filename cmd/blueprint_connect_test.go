@@ -174,6 +174,7 @@ func TestBlueprintConnectResolvesTheTarget(t *testing.T) {
 		name      string
 		origin    string
 		subdir    string
+		runIn     string // relative to the checkout root; default: subdir
 		flags     map[string]string
 		args      []string
 		repo      connectReply
@@ -227,10 +228,34 @@ func TestBlueprintConnectResolvesTheTarget(t *testing.T) {
 			wantQuery: "acme/agents",
 			wantBody:  map[string]string{"repo_full_name": "acme/agents", "branch": "main"},
 		},
+		{
+			name:      "the repository root without a spec connects the root",
+			origin:    "git@github.com:acme/agents.git",
+			subdir:    "services/summarizer",
+			runIn:     ".",
+			args:      []string{"my-agent"},
+			wantQuery: "acme/agents",
+			wantBody:  map[string]string{"repo_full_name": "acme/agents", "branch": "main"},
+		},
+		{
+			name:      "--path names the directory when the current one has no spec",
+			origin:    "git@github.com:acme/agents.git",
+			subdir:    "services/summarizer",
+			runIn:     "services/summarizer/src",
+			args:      []string{"my-agent"},
+			flags:     map[string]string{"path": "services/summarizer"},
+			wantQuery: "acme/agents",
+			wantBody:  map[string]string{"repo_full_name": "acme/agents/services/summarizer", "branch": "main"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			connectCheckout(t, tc.origin, tc.subdir)
+			root := connectCheckout(t, tc.origin, tc.subdir)
+			if tc.runIn != "" {
+				dir := filepath.Join(root, tc.runIn)
+				require.NoError(t, os.MkdirAll(dir, 0o755))
+				t.Chdir(dir)
+			}
 			s := newConnectServer()
 			if tc.repo.status != 0 {
 				s.repo = tc.repo
@@ -292,6 +317,17 @@ func TestBlueprintConnectLocalFailures(t *testing.T) {
 		s := newConnectServer()
 		_, _, err := runConnect(t, s, nil)
 		require.EqualError(t, err, errConnectNeedsBlueprintName().Error())
+		assert.Empty(t, s.recorded())
+	})
+
+	t.Run("a subdirectory with no spec, below the agent's", func(t *testing.T) {
+		root := connectCheckout(t, "git@github.com:acme/agents.git", "services/summarizer")
+		dir := filepath.Join(root, "services", "summarizer", "src")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		t.Chdir(dir)
+		s := newConnectServer()
+		_, _, err := runConnect(t, s, nil, "my-agent")
+		require.EqualError(t, err, errConnectNoSpecHere("services/summarizer/src").Error())
 		assert.Empty(t, s.recorded())
 	})
 }
