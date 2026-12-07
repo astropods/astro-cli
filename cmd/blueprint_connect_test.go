@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/astropods/astro-cli/internal/buildinfo"
 	gitrepo "github.com/astropods/astro-cli/internal/git"
 )
 
@@ -543,6 +544,52 @@ func TestBlueprintCreateConnect(t *testing.T) {
 		_, err := runCreateConnect(t, s, map[string]string{"connect": "true"})
 		require.EqualError(t, err, errConnectBranchNotOnGitHub("acme/agents", "main").Error())
 		assert.NotContains(t, s.recorded(), "create")
+	})
+
+	t.Run("a subdirectory GitHub doesn't have is refused before creating", func(t *testing.T) {
+		connectCheckout(t, "git@github.com:acme/agents.git", "services/summarizer")
+		s := newConnectServer()
+		s.scan = connectReply{http.StatusOK, map[string]any{"found": false, "readable": true}}
+
+		_, err := runCreateConnect(t, s, map[string]string{"connect": "true"})
+		require.EqualError(t, err, errConnectSubdirNotOnGitHub("acme/agents", "services/summarizer", "main").Error())
+		assert.NotContains(t, s.recorded(), "create")
+	})
+
+	t.Run("a root without astropods.yml still creates and links", func(t *testing.T) {
+		connectCheckout(t, "git@github.com:acme/agents.git", "")
+		s := newConnectServer()
+		s.scan = connectReply{http.StatusOK, map[string]any{"found": false, "readable": true}}
+
+		out, err := runCreateConnect(t, s, map[string]string{"connect": "true"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"grant", "repo", "scan", "connections", "create", "link"}, s.recorded())
+		assert.Contains(t, out, msgConnectNoSpecOnBranch("acme/agents", "main"))
+	})
+
+	t.Run("a link failure after create says the blueprint exists", func(t *testing.T) {
+		connectCheckout(t, "git@github.com:acme/agents.git", "services/summarizer")
+		s := newConnectServer()
+		s.link = connectReply{http.StatusUnprocessableEntity, map[string]any{"error": `subdirectory "services/summarizer" not found in acme/agents on branch main`}}
+
+		_, err := runCreateConnect(t, s, map[string]string{"connect": "true"})
+		var ce *cliError
+		require.ErrorAs(t, err, &ce)
+		assert.Equal(t, "Created blueprint my-agent, but couldn't connect it to acme/agents/services/summarizer", ce.headline)
+		assert.Contains(t, ce.cause.Error(), `Subdirectory "services/summarizer" not found in acme/agents on branch main.`)
+		assert.Equal(t, "Fix that, then run '"+buildinfo.BinaryName+" blueprint connect my-agent' to connect it.", ce.fix)
+		assert.Equal(t, []string{"grant", "repo", "scan", "connections", "create", "link"}, s.recorded())
+	})
+
+	t.Run("the retry keeps the flags that chose the target", func(t *testing.T) {
+		connectCheckout(t, "git@github.com:acme/agents.git", "")
+		s := newConnectServer()
+		s.link = connectReply{http.StatusForbidden, map[string]any{"error": "this GitHub connection belongs to another member"}}
+
+		_, err := runCreateConnect(t, s, map[string]string{"repo": "acme/agents", "branch": "release", "path": "svc/x"})
+		var ce *cliError
+		require.ErrorAs(t, err, &ce)
+		assert.Equal(t, "Fix that, then run '"+buildinfo.BinaryName+" blueprint connect my-agent --repo acme/agents --branch release --path svc/x' to connect it.", ce.fix)
 	})
 }
 

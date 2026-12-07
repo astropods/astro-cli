@@ -517,6 +517,12 @@ func runBlueprintCreate(cmd *cobra.Command, args []string) error {
 		if prepared, err = prepareConnection(cmd.Context(), at, target, opts.NoBrowser, verbose, w); err != nil {
 			return err
 		}
+		// Scan only looks for the subdirectory's astropods.yml, but link refuses a
+		// subdirectory the branch doesn't have, which would leave a blueprint
+		// behind that can't be connected.
+		if prepared.SubPath != "" && !prepared.SpecFound {
+			return errConnectSubdirNotOnGitHub(prepared.Base, prepared.SubPath, prepared.Branch)
+		}
 		if err := checkRepoNotConnected(cmd.Context(), at, prepared, verbose); err != nil {
 			return err
 		}
@@ -544,8 +550,12 @@ func runBlueprintCreate(cmd *cobra.Command, args []string) error {
 	}
 
 	if connecting {
-		_, err = finishConnection(cmd.Context(), at, name, prepared, opts.NoBuild, verbose, w)
-		return err
+		if _, err := finishConnection(cmd.Context(), at, name, prepared, opts.NoBuild, verbose, w); err != nil {
+			// The blueprint exists now, and an archived name stays taken, so the
+			// way forward is connecting it, not creating it again.
+			return errConnectCreatedNotConnected(name, prepared.repoFullName(), msgConnectRetryCommand(name, opts), explainError(err))
+		}
+		return nil
 	}
 	printBlueprintNextSteps(w)
 	return nil

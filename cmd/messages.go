@@ -1149,6 +1149,43 @@ func errConnectBranchNotOnGitHub(repo, branch string) error {
 	)
 }
 
+func errConnectSubdirNotOnGitHub(repo, subPath, branch string) error {
+	return newCLIError(
+		fmt.Sprintf("%s has no %s/astropods.yml on %s", repo, subPath, branch),
+		fmt.Sprintf("Push it first, or pass --path with a directory that has an astropods.yml on %s.", branch),
+		nil,
+	)
+}
+
+func errConnectCreatedNotConnected(name, repo, retry string, cause error) error {
+	return newCLIError(
+		fmt.Sprintf("Created blueprint %s, but couldn't connect it to %s", name, repo),
+		fmt.Sprintf("Fix that, then run '%s' to connect it.", retry),
+		cause,
+	)
+}
+
+// msgConnectRetryCommand repeats the target flags the user passed, because a
+// bare connect infers them from the current directory and could pick another
+// repository.
+func msgConnectRetryCommand(name string, opts connectOptions) string {
+	parts := []string{buildinfo.BinaryName, "blueprint", "connect", name}
+	if opts.Repo != "" {
+		parts = append(parts, "--repo", opts.Repo)
+	}
+	if opts.Branch != "" {
+		parts = append(parts, "--branch", opts.Branch)
+	}
+	if opts.PathSet {
+		path := opts.Path
+		if path == "" {
+			path = "''"
+		}
+		parts = append(parts, "--path", path)
+	}
+	return strings.Join(parts, " ")
+}
+
 func errConnectRepoAlreadyConnected(repo string, cause error) error {
 	return newCLIError(
 		fmt.Sprintf("%s is already connected to another blueprint", repo),
