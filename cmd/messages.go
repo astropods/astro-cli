@@ -1317,6 +1317,125 @@ func msgGatewaySettingsScope(scope claudesettings.Scope) string {
 	return "your user settings"
 }
 
+// AI Gateway administration (ast gateway policy, tools, exclusions, profile).
+
+func errGatewayRequestRejected(action, message string) error {
+	return fmt.Errorf("could not %s: %s", action, message)
+}
+
+func errGatewayPolicyNoChange() error {
+	return fmt.Errorf("nothing to change; pass at least one of --enabled, --billing, --collect-prompts, or --collect-tool-inputs")
+}
+
+func errGatewayUnknownBilling(value string, valid []string) error {
+	return fmt.Errorf("unknown billing %q; use %s", value, strings.Join(valid, " or "))
+}
+
+func errGatewayBillingSwitchNeedsYes(account string) error {
+	return fmt.Errorf("switching %s to subscription billing signs out everyone who signed in through Astropods; rerun with --yes to confirm", account)
+}
+
+func msgGatewayConfirmBillingSwitch(account string) (title, description string) {
+	return fmt.Sprintf("Switch %s to subscription billing?", account),
+		"Everyone who signed in through Astropods is signed out. Each developer then uses their own login and plan."
+}
+
+func errGatewayUnknownTool(id string, valid []string) error {
+	return fmt.Errorf("unknown tool %q; available tools: %s", id, strings.Join(valid, ", "))
+}
+
+func errGatewayEmptyEmail() error {
+	return fmt.Errorf("an email can't be empty")
+}
+
+func errGatewayUnknownProfileFormat(format string, valid []string) error {
+	return fmt.Errorf("unknown profile format %q; use %s", format, strings.Join(valid, ", "))
+}
+
+func errGatewayProfileExists(path string) error {
+	return fmt.Errorf("%s already exists; pass --force to replace it, or -o to write somewhere else", path)
+}
+
+func errGatewayProfileDownloadFailed(err error) error {
+	return fmt.Errorf("could not save the device profile: %w", err)
+}
+
+func msgGatewayPolicyHeading(account string) string {
+	return fmt.Sprintf("AI Gateway policy for %s", account)
+}
+
+func msgGatewayOnOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+func msgGatewayCollected(on bool) string {
+	if on {
+		return "collected"
+	}
+	return "not collected"
+}
+
+func msgGatewayYesNo(on bool) string {
+	if on {
+		return "yes"
+	}
+	return "no"
+}
+
+func msgGatewayToolNames(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
+}
+
+func msgGatewayPolicySaved(account string) string {
+	return fmt.Sprintf("✓ Saved the AI Gateway policy for %s", account)
+}
+
+func msgGatewayToolNotInProfile(name, billing string) string {
+	return fmt.Sprintf("! %s doesn't work with %s billing, so the device profile leaves it out until billing changes.", name, billing)
+}
+
+func msgGatewayToolChanged(name string, enabled bool) string {
+	if enabled {
+		return fmt.Sprintf("✓ Enabled %s", name)
+	}
+	return fmt.Sprintf("✓ Disabled %s", name)
+}
+
+func msgGatewayToolAlready(name string, enabled bool) string {
+	if enabled {
+		return fmt.Sprintf("%s is already enabled", name)
+	}
+	return fmt.Sprintf("%s is already disabled", name)
+}
+
+func msgGatewayNoExclusions(account string) string {
+	return fmt.Sprintf("The AI Gateway collects usage from everyone in %s.", account)
+}
+
+func msgGatewayExclusionChanged(email string, added bool) string {
+	if added {
+		return fmt.Sprintf("✓ Excluded %s", email)
+	}
+	return fmt.Sprintf("✓ Removed the exclusion for %s", email)
+}
+
+func msgGatewayExclusionAlready(email string, added bool) string {
+	if added {
+		return fmt.Sprintf("%s is already excluded", email)
+	}
+	return fmt.Sprintf("%s isn't excluded", email)
+}
+
+func msgGatewayProfileSaved(path string) string {
+	return fmt.Sprintf("✓ Saved the device profile to %s\nDeploy it to your devices with your device management tool.", path)
+}
+
 func msgMCPServing(tools int, account string) string {
 	if account == "" {
 		return fmt.Sprintf("%s mcp: serving %d tools on stdio; not logged in, run '%s login' first", buildinfo.BinaryName, tools, buildinfo.BinaryName)

@@ -228,6 +228,34 @@ func apiCallForAccount(ctx context.Context, method, reqURL string, body any, acc
 // apiStream makes an authenticated GET request and returns the response body for streaming.
 // The caller must close the returned ReadCloser. Returns (statusCode, body, error).
 func apiStream(ctx context.Context, reqURL string, token string, verbose bool) (int, io.ReadCloser, error) {
+	status, resp, err := apiStreamResponse(ctx, reqURL, token, verbose)
+	if err != nil {
+		return status, nil, err
+	}
+	return status, resp.Body, nil
+}
+
+// apiStreamForAccount is apiStreamResponse with apiCallForAccount's token
+// handling: a fresh account-scoped token, refreshed and retried once on 401.
+func apiStreamForAccount(ctx context.Context, reqURL, account string, verbose bool) (int, *http.Response, error) {
+	token, err := getAccountToken(ctx, account)
+	if err != nil {
+		return -1, nil, err
+	}
+	status, resp, err := apiStreamResponse(ctx, reqURL, token, verbose)
+	if status != http.StatusUnauthorized {
+		return status, resp, err
+	}
+	token, refreshErr := forceAccountToken(ctx, account)
+	if refreshErr != nil {
+		return status, resp, err
+	}
+	return apiStreamResponse(ctx, reqURL, token, verbose)
+}
+
+// apiStreamResponse is apiStream returning the whole response, for callers that
+// read its headers. The caller must close resp.Body.
+func apiStreamResponse(ctx context.Context, reqURL string, token string, verbose bool) (int, *http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -253,7 +281,7 @@ func apiStream(ctx context.Context, reqURL string, token string, verbose bool) (
 		resp.Body.Close() //nolint:errcheck,gosec
 		return resp.StatusCode, nil, newAPIError(resp.StatusCode, body)
 	}
-	return resp.StatusCode, resp.Body, nil
+	return resp.StatusCode, resp, nil
 }
 
 // indentJSON pretty-prints a JSON blob with a caller-supplied line prefix;

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,6 +38,12 @@ type fakeGatewayServer struct {
 	mintRefusal string
 	userEnv     func(apiKey string) map[string]string
 	seq         int
+
+	policy         gatewayPolicy
+	puts           []map[string]any
+	putRefusal     string
+	profileQueries []string
+	profileRefusal string
 }
 
 func (f *fakeGatewayServer) handler(t *testing.T) http.HandlerFunc {
@@ -118,11 +125,65 @@ func (f *fakeGatewayServer) handler(t *testing.T) http.HandlerFunc {
 				}
 			}
 			http.Error(w, `{"error":"dev-tool key not found"}`, http.StatusNotFound)
+		case strings.HasSuffix(path, "/devtool-gateway") && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(f.policy)
+		case strings.HasSuffix(path, "/devtool-gateway") && r.Method == http.MethodPut:
+			f.putPolicy(w, r)
+		case strings.HasSuffix(path, "/devtool-gateway/profile") && r.Method == http.MethodGet:
+			f.profileQueries = append(f.profileQueries, r.URL.RawQuery)
+			if f.profileRefusal != "" {
+				http.Error(w, f.profileRefusal, http.StatusBadRequest)
+				return
+			}
+			format := r.URL.Query().Get("format")
+			w.Header().Set("Content-Disposition", `attachment; filename="Astropods-AI-Gateway.`+format+`"`)
+			_, _ = w.Write([]byte("profile:" + format))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, path)
 			http.Error(w, "unexpected", http.StatusBadRequest)
 		}
 	}
+}
+
+// putPolicy follows the server's PUT contract: enabled and credential_mode are
+// replaced on every call, and an omitted optional field keeps its value.
+func (f *fakeGatewayServer) putPolicy(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	var body map[string]any
+	_ = json.Unmarshal(raw, &body)
+	f.puts = append(f.puts, body)
+	if f.putRefusal != "" {
+		http.Error(w, f.putRefusal, http.StatusBadRequest)
+		return
+	}
+	var update gatewayPolicyUpdate
+	_ = json.Unmarshal(raw, &update)
+	next := f.policy
+	next.Enabled, next.CredentialMode = update.Enabled, update.CredentialMode
+	if next.CredentialMode == "" {
+		next.CredentialMode = gatewayModePassthrough
+	}
+	next.RetainRawBodies, next.ExcludedFields = update.RetainRawBodies, update.ExcludedFields
+	if update.CollectPrompts != nil {
+		next.CollectPrompts = *update.CollectPrompts
+	}
+	if update.CollectToolCalls != nil {
+		next.CollectToolCalls = *update.CollectToolCalls
+	}
+	if update.ExcludedEmails != nil {
+		next.ExcludedEmails = *update.ExcludedEmails
+	}
+	if update.Tools != nil {
+		for _, id := range *update.Tools {
+			if f.policy.tool(id) == nil {
+				http.Error(w, `{"error":"unknown tool: `+id+`"}`, http.StatusBadRequest)
+				return
+			}
+		}
+		next.Tools = *update.Tools
+	}
+	f.policy = next
+	_ = json.NewEncoder(w).Encode(f.policy)
 }
 
 func accountFromPath(path string) string {
