@@ -202,6 +202,7 @@ func TestBlueprintConnectResolvesTheTarget(t *testing.T) {
 			origin:    "git@github.com:acme/agents.git",
 			subdir:    "services/summarizer",
 			flags:     map[string]string{"path": "/agents/other/"},
+			args:      []string{"my-agent"},
 			wantQuery: "acme/agents",
 			wantBody:  map[string]string{"repo_full_name": "acme/agents/agents/other", "branch": "main"},
 		},
@@ -210,6 +211,7 @@ func TestBlueprintConnectResolvesTheTarget(t *testing.T) {
 			origin:    "git@github.com:acme/agents.git",
 			subdir:    "services/summarizer",
 			flags:     map[string]string{"repo": "https://github.com/acme/other"},
+			args:      []string{"my-agent"},
 			repo:      connectReply{http.StatusOK, map[string]any{"repo_full_name": "acme/other", "default_branch": "develop"}},
 			wantQuery: "acme/other",
 			wantBody:  map[string]string{"repo_full_name": "acme/other", "branch": "develop"},
@@ -330,6 +332,38 @@ func TestBlueprintConnectLocalFailures(t *testing.T) {
 		require.EqualError(t, err, errConnectNoSpecHere("services/summarizer/src").Error())
 		assert.Empty(t, s.recorded())
 	})
+
+	// The spec here names my-agent, which says nothing about the repository or
+	// directory the flag points to.
+	for _, tc := range []struct {
+		name, flag, wantRetry string
+		flags                 map[string]string
+	}{
+		{
+			name:      "--repo without a name",
+			flag:      "--repo",
+			flags:     map[string]string{"repo": "rabbah/foo", "branch": "dev"},
+			wantRetry: " blueprint connect <name> --repo rabbah/foo --branch dev'",
+		},
+		{
+			name:      "--path without a name",
+			flag:      "--path",
+			flags:     map[string]string{"path": "services/other"},
+			wantRetry: " blueprint connect <name> --path services/other'",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			connectCheckout(t, "git@github.com:acme/agents.git", "")
+			s := newConnectServer()
+			_, _, err := runConnect(t, s, tc.flags)
+			var ce *cliError
+			require.ErrorAs(t, err, &ce)
+			assert.Equal(t, "Name the blueprint to connect", ce.headline)
+			assert.Contains(t, ce.fix, buildinfo.BinaryName+tc.wantRetry)
+			assert.Contains(t, ce.fix, "With "+tc.flag+",")
+			assert.Empty(t, s.recorded())
+		})
+	}
 }
 
 func TestBlueprintConnectBranchChecks(t *testing.T) {

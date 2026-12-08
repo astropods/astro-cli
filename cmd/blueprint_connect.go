@@ -37,7 +37,8 @@ After that, every push to the branch builds a new version of the blueprint.
 
 With no arguments this uses the current directory's origin remote and checked
 out branch, takes the blueprint name from astropods.yml, and connects the
-directory holding astropods.yml when it isn't the repository root.
+directory holding astropods.yml when it isn't the repository root. With --repo
+or --path, pass the name.
 
 The first time, your browser opens so you can authorize GitHub. If you've
 already connected GitHub in the web app, it doesn't.`,
@@ -46,7 +47,7 @@ already connected GitHub in the web app, it doesn't.`,
 		"  # Connect a blueprint to a repository you haven't cloned\n" +
 		"  ast blueprint connect my-agent --repo acme/agents --branch main\n\n" +
 		"  # Connect an agent that lives in a monorepo subdirectory\n" +
-		"  ast blueprint connect --path services/summarizer",
+		"  ast blueprint connect my-agent --path services/summarizer",
 	Args: optionalValidAgentName,
 	RunE: runBlueprintConnect,
 }
@@ -124,6 +125,16 @@ type connectResult struct {
 
 func runBlueprintConnect(cmd *cobra.Command, args []string) error {
 	opts := connectOptionsFromFlags(cmd)
+	// The astropods.yml here only describes the current directory, so it can't
+	// name the blueprint for a repository or directory a flag points to.
+	if len(args) == 0 {
+		switch {
+		case opts.Repo != "":
+			return errConnectNeedsNameWithTarget("--repo", opts)
+		case opts.PathSet:
+			return errConnectNeedsNameWithTarget("--path", opts)
+		}
+	}
 	name, specDir, err := resolveConnectBlueprint(cmd, args)
 	if err != nil {
 		return err

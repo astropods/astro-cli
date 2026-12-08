@@ -1045,6 +1045,17 @@ func errConnectNeedsBlueprintName() error {
 	)
 }
 
+// errConnectNeedsNameWithTarget is for --repo or --path without a name: the
+// flag points away from the current directory, so its astropods.yml may be
+// another agent's.
+func errConnectNeedsNameWithTarget(flag string, opts connectOptions) error {
+	return newCLIError(
+		"Name the blueprint to connect",
+		fmt.Sprintf("Run '%s'. With %s, the name isn't read from astropods.yml.", msgConnectRetryCommand("<name>", opts), flag),
+		nil,
+	)
+}
+
 func errConnectNoRemote(cause error) error {
 	return newCLIError(
 		"There's no GitHub repository here to connect",
