@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,7 +40,9 @@ type fakeGatewayServer struct {
 	userEnv     func(apiKey string) map[string]string
 	seq         int
 
-	policy         gatewayPolicy
+	providers      []gatewayProvider
+	policies       map[string]*gatewayPolicy
+	adminRequests  []string
 	puts           []map[string]any
 	putRefusal     string
 	profileQueries []string
@@ -125,19 +128,9 @@ func (f *fakeGatewayServer) handler(t *testing.T) http.HandlerFunc {
 				}
 			}
 			http.Error(w, `{"error":"dev-tool key not found"}`, http.StatusNotFound)
-		case strings.HasSuffix(path, "/devtool-gateway") && r.Method == http.MethodGet:
-			_ = json.NewEncoder(w).Encode(f.policy)
-		case strings.HasSuffix(path, "/devtool-gateway") && r.Method == http.MethodPut:
-			f.putPolicy(w, r)
-		case strings.HasSuffix(path, "/devtool-gateway/profile") && r.Method == http.MethodGet:
-			f.profileQueries = append(f.profileQueries, r.URL.RawQuery)
-			if f.profileRefusal != "" {
-				http.Error(w, f.profileRefusal, http.StatusBadRequest)
-				return
-			}
-			format := r.URL.Query().Get("format")
-			w.Header().Set("Content-Disposition", `attachment; filename="Astropods-AI-Gateway.`+format+`"`)
-			_, _ = w.Write([]byte("profile:" + format))
+		case strings.Contains(path, "/devtool-gateway/providers"):
+			f.adminRequests = append(f.adminRequests, r.Method+" "+path)
+			f.serveProviders(w, r)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, path)
 			http.Error(w, "unexpected", http.StatusBadRequest)
@@ -145,9 +138,46 @@ func (f *fakeGatewayServer) handler(t *testing.T) http.HandlerFunc {
 	}
 }
 
+func (f *fakeGatewayServer) serveProviders(w http.ResponseWriter, r *http.Request) {
+	_, rest, _ := strings.Cut(r.URL.Path, "/devtool-gateway/providers")
+	id, sub, _ := strings.Cut(strings.TrimPrefix(rest, "/"), "/")
+	if id == "" && r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(gatewayProviderList{Providers: f.providers})
+		return
+	}
+	policy, ok := f.policies[id]
+	if !ok {
+		http.Error(w, `{"error":"unknown provider"}`, http.StatusNotFound)
+		return
+	}
+	switch {
+	case sub == "" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(policy)
+	case sub == "" && r.Method == http.MethodPut:
+		f.putPolicy(w, r, policy)
+	case sub == "profile" && r.Method == http.MethodGet:
+		f.profileQueries = append(f.profileQueries, r.URL.RawQuery)
+		if f.profileRefusal != "" {
+			http.Error(w, f.profileRefusal, http.StatusBadRequest)
+			return
+		}
+		format := r.URL.Query().Get("format")
+		name := id
+		for _, p := range f.providers {
+			if p.ID == id {
+				name = p.Name
+			}
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="Astropods-`+name+`.`+format+`"`)
+		_, _ = w.Write([]byte(id + " profile:" + format))
+	default:
+		http.Error(w, "unexpected", http.StatusBadRequest)
+	}
+}
+
 // putPolicy follows the server's PUT contract: enabled and credential_mode are
 // replaced on every call, and an omitted optional field keeps its value.
-func (f *fakeGatewayServer) putPolicy(w http.ResponseWriter, r *http.Request) {
+func (f *fakeGatewayServer) putPolicy(w http.ResponseWriter, r *http.Request, policy *gatewayPolicy) {
 	raw, _ := io.ReadAll(r.Body)
 	var body map[string]any
 	_ = json.Unmarshal(raw, &body)
@@ -158,7 +188,7 @@ func (f *fakeGatewayServer) putPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	var update gatewayPolicyUpdate
 	_ = json.Unmarshal(raw, &update)
-	next := f.policy
+	next := *policy
 	next.Enabled, next.CredentialMode = update.Enabled, update.CredentialMode
 	if next.CredentialMode == "" {
 		next.CredentialMode = gatewayModePassthrough
@@ -175,15 +205,15 @@ func (f *fakeGatewayServer) putPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	if update.Tools != nil {
 		for _, id := range *update.Tools {
-			if f.policy.tool(id) == nil {
+			if !slices.ContainsFunc(policy.AvailableTools, func(t gatewayTool) bool { return t.ID == id }) {
 				http.Error(w, `{"error":"unknown tool: `+id+`"}`, http.StatusBadRequest)
 				return
 			}
 		}
 		next.Tools = *update.Tools
 	}
-	f.policy = next
-	_ = json.NewEncoder(w).Encode(f.policy)
+	*policy = next
+	_ = json.NewEncoder(w).Encode(policy)
 }
 
 func accountFromPath(path string) string {

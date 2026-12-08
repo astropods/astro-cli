@@ -644,8 +644,8 @@ var gatewayCmd = &cobra.Command{
 	Long: `Manage the AI Gateway for your organization's developer tools, and connect this
 machine to it, so usage appears in your organization's Insights.
 
-Admins set the policy, choose the enabled tools, and download the device profile
-to deploy with device management. On a developer's machine, connect writes the
+Admins manage each provider separately: its policy, enabled tools, exclusions,
+and the device profile to deploy with device management. On a developer's machine, connect writes the
 gateway settings to Claude Code's user settings and records exactly what it
 changed, so disconnect can put them back.`,
 	Args: cobra.NoArgs,
@@ -746,6 +746,6 @@ func init() {
 	gatewayDevicesCmd.Flags().Bool("all", false, "List every member's devices (requires permission to manage data sources)")
 	gatewayRevokeCmd.Flags().Bool("all", false, "Revoke any member's device key (requires permission to manage data sources)")
 	gatewayCmd.AddCommand(gatewayConnectCmd, gatewayStatusCmd, gatewayDevicesCmd, gatewayRevokeCmd, gatewayDisconnectCmd,
-		newGatewayPolicyCmd(), newGatewayToolsCmd(), newGatewayExclusionsCmd(), newGatewayProfileCmd())
+		newGatewayProvidersCmd(), newGatewayPolicyCmd(), newGatewayToolsCmd(), newGatewayExclusionsCmd(), newGatewayProfileCmd())
 	rootCmd.AddCommand(gatewayCmd)
 }

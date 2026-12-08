@@ -55,6 +55,7 @@ var mcpPolicies = map[string]mcpPolicy{
 	"eval status":           {class: mcpRead},
 	"eval validate":         {class: mcpRead},
 	"gateway devices":       {class: mcpRead},
+	"gateway providers":     {class: mcpRead},
 	"gateway status":        {class: mcpRead},
 	"insights agents":       {class: mcpRead},
 	"insights daily":        {class: mcpRead},

@@ -1331,17 +1331,24 @@ func errGatewayUnknownBilling(value string, valid []string) error {
 	return fmt.Errorf("unknown billing %q; use %s", value, strings.Join(valid, " or "))
 }
 
-func errGatewayBillingSwitchNeedsYes(account string) error {
-	return fmt.Errorf("switching %s to subscription billing signs out everyone who signed in through Astropods; rerun with --yes to confirm", account)
+func errGatewayBillingSwitchNeedsYes(provider, account string) error {
+	return fmt.Errorf("switching %s in %s to subscription billing signs out everyone who signed in through Astropods; rerun with --yes to confirm", provider, account)
 }
 
-func msgGatewayConfirmBillingSwitch(account string) (title, description string) {
-	return fmt.Sprintf("Switch %s to subscription billing?", account),
+func msgGatewayConfirmBillingSwitch(provider, account string) (title, description string) {
+	return fmt.Sprintf("Switch %s in %s to subscription billing?", provider, account),
 		"Everyone who signed in through Astropods is signed out. Each developer then uses their own login and plan."
 }
 
-func errGatewayUnknownTool(id string, valid []string) error {
-	return fmt.Errorf("unknown tool %q; available tools: %s", id, strings.Join(valid, ", "))
+func errGatewayUnknownProvider(id string, valid []string) error {
+	if len(valid) == 0 {
+		return fmt.Errorf("unknown provider %q; the AI Gateway has no providers in this environment", id)
+	}
+	return fmt.Errorf("unknown provider %q; available providers: %s", id, strings.Join(valid, ", "))
+}
+
+func errGatewayUnknownTool(id, provider string, valid []string) error {
+	return fmt.Errorf("unknown tool %q for %s; available tools: %s", id, provider, strings.Join(valid, ", "))
 }
 
 func errGatewayEmptyEmail() error {
@@ -1360,8 +1367,8 @@ func errGatewayProfileDownloadFailed(err error) error {
 	return fmt.Errorf("could not save the device profile: %w", err)
 }
 
-func msgGatewayPolicyHeading(account string) string {
-	return fmt.Sprintf("AI Gateway policy for %s", account)
+func msgGatewayPolicyHeading(provider, account string) string {
+	return fmt.Sprintf("AI Gateway policy for %s in %s", provider, account)
 }
 
 func msgGatewayOnOff(on bool) string {
@@ -1392,8 +1399,8 @@ func msgGatewayToolNames(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-func msgGatewayPolicySaved(account string) string {
-	return fmt.Sprintf("✓ Saved the AI Gateway policy for %s", account)
+func msgGatewayPolicySaved(provider, account string) string {
+	return fmt.Sprintf("✓ Saved the AI Gateway policy for %s in %s", provider, account)
 }
 
 func msgGatewayToolNotInProfile(name, billing string) string {
