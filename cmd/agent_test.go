@@ -567,6 +567,16 @@ func TestAgentLogsWorkload(t *testing.T) {
 	assert.Equal(t, "weather-poet-agent", capturedWorkload)
 }
 
+func TestAgentLogsSinceShowsAShortDefault(t *testing.T) {
+	flag := agentLogsCmd.Flags().Lookup("since")
+	require.NotNil(t, flag)
+	assert.Equal(t, "15m", flag.DefValue, "help and the MCP schema show the default as messages write it")
+
+	var echoed daysDuration
+	require.NoError(t, echoed.Set(flag.DefValue), "an MCP client that echoes the default back must parse")
+	assert.Equal(t, agentLogsDefaultWindow, time.Duration(echoed))
+}
+
 func TestAgentLogs(t *testing.T) {
 	listPayload := map[string]any{
 		"deployments": []any{

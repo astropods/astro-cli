@@ -128,6 +128,8 @@ func init() {
 	agentLogsCmd.Flags().String("workload", "", "Workload to read logs from, optionally with a container suffix (workload[/container]). Workload accepts the full name (e.g. my-agent-knowledge-vectors), an entry-name suffix (e.g. vectors), or a component (agent, messaging, collector). Container picks a specific container in the pod (e.g. agent/messaging); omitting it reads logs from all containers in the workload. Defaults to the agent workload.")
 	since := daysDuration(agentLogsDefaultWindow)
 	agentLogsCmd.Flags().Var(&since, "since", fmt.Sprintf("How far back to read, for example 2h or 7d. Returns at most the newest %d lines in that window", agentLogsTailLines))
+	// String keeps Go's format so GetDuration can re-parse it; only the displayed default is shortened.
+	agentLogsCmd.Flags().Lookup("since").DefValue = formatLogWindow(agentLogsDefaultWindow)
 	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since")
 }
 
@@ -707,7 +709,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 
 	w := cmd.OutOrStdout()
 
-	warnIfRestarting(w, cmd, at, verbose, dep.ID, workload, container)
+	warnIfRestarting(cmd.ErrOrStderr(), cmd, at, verbose, dep.ID, workload, container)
 
 	if tail {
 		q := url.Values{}

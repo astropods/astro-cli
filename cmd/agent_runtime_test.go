@@ -171,15 +171,15 @@ func TestAgentLogsWarnsWhenContainerRestarts(t *testing.T) {
 		name       string
 		runtime    any
 		wantOut    []string
+		wantErrOut []string
 		wantAbsent []string
 	}{
 		{
-			name:    "crash looping container",
-			runtime: crashLoopingRuntime(),
-			wantOut: []string{
-				msgContainerRestartWarning("app", "Waiting", 12, "The container keeps crashing on startup"),
-				"agent started",
-			},
+			name:       "crash looping container",
+			runtime:    crashLoopingRuntime(),
+			wantOut:    []string{"agent started"},
+			wantErrOut: []string{msgContainerRestartWarning("app", "Waiting", 12, "The container keeps crashing on startup")},
+			wantAbsent: []string{"! app is"},
 		},
 		{
 			name: "healthy container",
@@ -209,12 +209,18 @@ func TestAgentLogsWarnsWhenContainerRestarts(t *testing.T) {
 
 			buf := &bytes.Buffer{}
 			agentLogsCmd.SetOut(buf)
+			errBuf := &bytes.Buffer{}
+			agentLogsCmd.SetErr(errBuf)
+			t.Cleanup(func() { agentLogsCmd.SetErr(nil) })
 			agentLogsCmd.SetContext(context.Background())
 			setAgentTargetName(t, agentLogsCmd, "my-agent")
 
 			require.NoError(t, runAgentLogs(agentLogsCmd, nil))
 			for _, want := range tc.wantOut {
 				assert.Contains(t, buf.String(), want)
+			}
+			for _, want := range tc.wantErrOut {
+				assert.Contains(t, errBuf.String(), want, "the restart warning goes to stderr so piped stdout holds only log lines")
 			}
 			for _, absent := range tc.wantAbsent {
 				assert.NotContains(t, buf.String(), absent)
