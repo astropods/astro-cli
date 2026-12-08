@@ -915,7 +915,7 @@ func msgContainerRestartWarning(container, state string, restarts int32, message
 	if message != "" {
 		line = fmt.Sprintf("%s: %s", line, message)
 	}
-	return line + ". Earlier crashes may be missing from the lines below."
+	return line + ". Earlier crashes may be missing from these logs."
 }
 
 func msgAlertLine(severity, title, workload, state string, since string) string {
@@ -1872,4 +1872,53 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 	}
 	fmt.Fprintf(&b, "\n    %sDeploy it:%s  %s\n\n", colorDim, colorReset, deployCommand)
 	return b.String()
+}
+
+func msgNoLogsFound(window time.Duration) string {
+	if window >= 24*time.Hour {
+		return fmt.Sprintf("No logs found in the last %s.", formatLogWindow(window))
+	}
+	if window >= 2*time.Hour {
+		return fmt.Sprintf("No logs found in the last %s. Widen the window with --since.", formatLogWindow(window))
+	}
+	return fmt.Sprintf("No logs found in the last %s. Widen the window with --since, for example --since 2h.", formatLogWindow(window))
+}
+
+// formatLogWindow drops the zero units Duration.String adds ("15m0s" becomes "15m") and writes whole days as days.
+func formatLogWindow(window time.Duration) string {
+	if window >= 24*time.Hour && window%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd", window/(24*time.Hour))
+	}
+	s := window.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+func msgTelemetryNotice(binary string) string {
+	return "Notice: Astropods collects anonymous usage data to improve the CLI.\nRun `" + binary + " settings update --telemetry off` to opt out.\n"
+}
+
+func msgLogsCapped(lines int, window time.Duration) string {
+	return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
+}
+
+func errInvalidDuration(value string) error {
+	return fmt.Errorf("invalid duration %q: use a number with a unit such as 90m, 2h, or 7d", value)
+}
+
+func errLogsSinceNotPositive(since time.Duration) error {
+	return fmt.Errorf("--since must be a positive duration, got %s", formatLogWindow(since))
+}
+
+func errLogsSinceTooShort(since time.Duration) error {
+	return fmt.Errorf("--since must be at least 1s, got %s", formatLogWindow(since))
+}
+
+func errLogsSinceWithTail() error {
+	return errors.New("--since cannot be used with --tail, which streams from now")
 }

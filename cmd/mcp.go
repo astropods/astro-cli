@@ -110,6 +110,8 @@ type mcpTool struct {
 	params  []mcpParam
 	hasJSON bool
 	timeout time.Duration
+	// readOnly tools keep stderr notes on success; write tools stream build progress there.
+	readOnly bool
 }
 
 func mcpCommandKey(c *cobra.Command) string {
@@ -194,7 +196,7 @@ var mcpSkippedFlags = map[string]bool{"help": true, "verbose": true, "quiet": tr
 func buildMCPTool(c *cobra.Command, policy mcpPolicy) (mcpTool, error) {
 	key := mcpCommandKey(c)
 	path := strings.Fields(key)
-	t := mcpTool{path: path, timeout: policy.timeout}
+	t := mcpTool{path: path, timeout: policy.timeout, readOnly: policy.class == mcpRead}
 	if t.timeout == 0 {
 		t.timeout = mcpDefaultTimeout
 	}
@@ -244,7 +246,7 @@ func buildMCPTool(c *cobra.Command, policy mcpPolicy) (mcpTool, error) {
 	if c.Long != "" {
 		description = c.Long
 	}
-	readOnly := policy.class == mcpRead
+	readOnly := t.readOnly
 	destructive := policy.class == mcpDestructive
 	t.tool = &mcp.Tool{
 		Name:        strings.Join(path, "_"),
@@ -530,6 +532,9 @@ func mcpResult(t mcpTool, args []string, res mcpRunResult) *mcp.CallToolResult {
 		text = msgMCPNoOutput()
 	}
 	result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+	if t.readOnly && stdout != "" && stderr != "" {
+		result.Content = append(result.Content, &mcp.TextContent{Text: stderr})
+	}
 	if mcpArgsHaveJSON(args) {
 		var obj map[string]any
 		if json.Unmarshal(res.stdout, &obj) == nil && obj != nil {
