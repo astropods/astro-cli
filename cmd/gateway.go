@@ -645,9 +645,11 @@ var gatewayCmd = &cobra.Command{
 machine to it, so usage appears in your organization's Insights.
 
 Admins manage each provider separately: its policy, enabled tools, exclusions,
-and the device profile to deploy with device management. On a developer's machine, connect writes the
-gateway settings to Claude Code's user settings and records exactly what it
-changed, so disconnect can put them back.`,
+and the device profile to deploy with device management.
+
+On a developer's machine, connect writes the gateway settings to Claude Code's
+user settings and records exactly what it changed, so disconnect can put them
+back.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 }
