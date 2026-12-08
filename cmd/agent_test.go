@@ -592,6 +592,11 @@ func TestAgentLogs(t *testing.T) {
 	}
 	logsPayload := `[{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}]`
 	ssePayload := "data: {\"timestamp\":\"2026-01-01T10:00:00Z\",\"level\":\"\",\"message\":\"agent started\"}\n\n"
+	fullPage := make([]string, agentLogsTailLines)
+	for i := range fullPage {
+		fullPage[i] = `{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}`
+	}
+	fullPagePayload := "[" + strings.Join(fullPage, ",") + "]"
 
 	cases := []struct {
 		name           string
@@ -608,6 +613,7 @@ func TestAgentLogs(t *testing.T) {
 		wantNoRequests bool
 		wantOut        string
 		wantExactOut   string
+		wantErrOut     string
 		wantWorkload   string
 		wantContainer  string
 	}{
@@ -620,6 +626,7 @@ func TestAgentLogs(t *testing.T) {
 		{name: "empty logs name the default window", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: agentLogsDefaultWindow, wantExactOut: "No logs found in the last 15m. Widen the window with --since, for example --since 2h.\n", wantWorkload: "my-agent-agent"},
 		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantExactOut: "No logs found in the last 2h. Widen the window with --since.\n", wantWorkload: "my-agent-agent"},
 		{name: "--since accepts days", since: "2d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 48 * time.Hour, wantExactOut: "No logs found in the last 2d.\n", wantWorkload: "my-agent-agent"},
+		{name: "a full page of logs notes the cap on stderr", since: "7d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantWindow: 7 * 24 * time.Hour, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsTailLines, 7*24*time.Hour) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--since rejects zero", since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceNotPositive(0).Error()},
 		{name: "--since rejects a negative duration", since: "-5m", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceNotPositive(-5 * time.Minute).Error()},
 		{name: "--since rejects a sub-second window", since: "500ms", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceTooShort(500 * time.Millisecond).Error()},
@@ -688,6 +695,9 @@ func TestAgentLogs(t *testing.T) {
 
 			buf := &bytes.Buffer{}
 			agentLogsCmd.SetOut(buf)
+			errBuf := &bytes.Buffer{}
+			agentLogsCmd.SetErr(errBuf)
+			t.Cleanup(func() { agentLogsCmd.SetErr(nil) })
 
 			ctx := context.Background()
 			if tc.tail {
@@ -714,6 +724,7 @@ func TestAgentLogs(t *testing.T) {
 				} else {
 					assert.Contains(t, buf.String(), tc.wantOut)
 				}
+				assert.Equal(t, tc.wantErrOut, errBuf.String(), "only a full page should write the cap note to stderr")
 				if tc.wantWindow != 0 {
 					since, err := time.Parse(time.RFC3339, capturedSince)
 					require.NoError(t, err, "server should receive an RFC3339 since")

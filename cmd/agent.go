@@ -786,5 +786,12 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return printLogs(w, bytes.NewReader(raw), window)
+	printed, err := printLogs(w, bytes.NewReader(raw), window)
+	if err != nil {
+		return err
+	}
+	if printed >= agentLogsTailLines {
+		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsCapped(agentLogsTailLines, window)) //nolint:errcheck,gosec
+	}
+	return nil
 }

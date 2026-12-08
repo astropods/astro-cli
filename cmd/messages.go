@@ -1899,6 +1899,10 @@ func formatLogWindow(window time.Duration) string {
 	return s
 }
 
+func msgLogsCapped(lines int, window time.Duration) string {
+	return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
+}
+
 func errInvalidDuration(value string) error {
 	return fmt.Errorf("invalid duration %q: use a number with a unit such as 90m, 2h, or 7d", value)
 }

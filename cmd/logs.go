@@ -21,15 +21,15 @@ func (e *logEntry) parts() (ts, level, msg string) {
 	return e.Timestamp, level, e.Message
 }
 
-// printLogs decodes a JSON log response and prints each entry as a formatted line.
-func printLogs(w io.Writer, body io.Reader, window time.Duration) error {
+// printLogs decodes a JSON log response, prints each entry as a formatted line, and returns how many it printed.
+func printLogs(w io.Writer, body io.Reader, window time.Duration) (int, error) {
 	var entries []logEntry
 	if err := json.NewDecoder(body).Decode(&entries); err != nil {
-		return fmt.Errorf("failed to decode logs: %w", err)
+		return 0, fmt.Errorf("failed to decode logs: %w", err)
 	}
 	if len(entries) == 0 {
 		fmt.Fprintln(w, msgNoLogsFound(window)) //nolint:errcheck,gosec
-		return nil
+		return 0, nil
 	}
 	for _, e := range entries {
 		ts, level, msg := e.parts()
@@ -39,5 +39,5 @@ func printLogs(w io.Writer, body io.Reader, window time.Duration) error {
 			fmt.Fprintf(w, "%s %s\n", level, msg) //nolint:errcheck,gosec
 		}
 	}
-	return nil
+	return len(entries), nil
 }

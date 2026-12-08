@@ -30,7 +30,7 @@ func TestDaysDurationSet(t *testing.T) {
 		{name: "a remainder that overflows", in: "100000d200000h", wantErr: errInvalidDuration("100000d200000h")},
 		{name: "the largest accepted day count", in: "100000d", want: 100000 * 24 * time.Hour},
 		{name: "a day count past the limit", in: "100001d", wantErr: errInvalidDuration("100001d")},
-		{name: "a day count at the edge of what a duration holds", in: "106751.99999999999d", wantErr: errInvalidDuration("106751.99999999999d")},
+		{name: "a day count near the int64 edge is rejected by the day bound", in: "106751.99999999999d", wantErr: errInvalidDuration("106751.99999999999d")},
 		{name: "empty", in: "", wantErr: errInvalidDuration("")},
 		{name: "infinity", in: "infd", wantErr: errInvalidDuration("infd")},
 		{name: "not a number", in: "nand", wantErr: errInvalidDuration("nand")},

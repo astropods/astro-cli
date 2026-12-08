@@ -98,6 +98,11 @@ func TestMsgNoLogsFound(t *testing.T) {
 	}
 }
 
+func TestMsgLogsCapped(t *testing.T) {
+	assert.Equal(t, "Showed the newest 500 lines, so older lines in the last 7d may be missing.", msgLogsCapped(500, 7*24*time.Hour))
+	assert.Equal(t, "Showed the newest 500 lines, so older lines in the last 2h may be missing.", msgLogsCapped(500, 2*time.Hour))
+}
+
 func TestErrLogsSinceTooShort(t *testing.T) {
 	cases := []struct {
 		since time.Duration
