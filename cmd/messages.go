@@ -1899,6 +1899,10 @@ func formatLogWindow(window time.Duration) string {
 	return s
 }
 
+func msgTelemetryNotice(binary string) string {
+	return "Notice: Astropods collects anonymous usage data to improve the CLI.\nRun `" + binary + " settings update --telemetry off` to opt out.\n"
+}
+
 func msgLogsCapped(lines int, window time.Duration) string {
 	return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
 }

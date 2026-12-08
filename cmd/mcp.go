@@ -246,7 +246,7 @@ func buildMCPTool(c *cobra.Command, policy mcpPolicy) (mcpTool, error) {
 	if c.Long != "" {
 		description = c.Long
 	}
-	readOnly := policy.class == mcpRead
+	readOnly := t.readOnly
 	destructive := policy.class == mcpDestructive
 	t.tool = &mcp.Tool{
 		Name:        strings.Join(path, "_"),
