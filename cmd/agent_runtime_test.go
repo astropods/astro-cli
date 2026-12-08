@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -171,15 +173,15 @@ func TestAgentLogsWarnsWhenContainerRestarts(t *testing.T) {
 		name       string
 		runtime    any
 		wantOut    []string
+		wantErrOut string
 		wantAbsent []string
 	}{
 		{
-			name:    "crash looping container",
-			runtime: crashLoopingRuntime(),
-			wantOut: []string{
-				msgContainerRestartWarning("app", "Waiting", 12, "The container keeps crashing on startup"),
-				"agent started",
-			},
+			name:       "crash looping container",
+			runtime:    crashLoopingRuntime(),
+			wantOut:    []string{"agent started"},
+			wantErrOut: msgContainerRestartWarning("app", "Waiting", 12, "The container keeps crashing on startup") + "\n",
+			wantAbsent: []string{"! app is"},
 		},
 		{
 			name: "healthy container",
@@ -207,8 +209,16 @@ func TestAgentLogsWarnsWhenContainerRestarts(t *testing.T) {
 			})
 			setupAgentTest(t, handler)
 
+			// A terminal-detected default renderer would color a warning bound for a non-terminal writer.
+			prevProfile := lipgloss.ColorProfile()
+			lipgloss.SetColorProfile(termenv.ANSI)
+			t.Cleanup(func() { lipgloss.SetColorProfile(prevProfile) })
+
 			buf := &bytes.Buffer{}
 			agentLogsCmd.SetOut(buf)
+			errBuf := &bytes.Buffer{}
+			agentLogsCmd.SetErr(errBuf)
+			t.Cleanup(func() { agentLogsCmd.SetErr(nil) })
 			agentLogsCmd.SetContext(context.Background())
 			setAgentTargetName(t, agentLogsCmd, "my-agent")
 
@@ -216,6 +226,7 @@ func TestAgentLogsWarnsWhenContainerRestarts(t *testing.T) {
 			for _, want := range tc.wantOut {
 				assert.Contains(t, buf.String(), want)
 			}
+			assert.Equal(t, tc.wantErrOut, errBuf.String(), "the restart warning goes to stderr, uncolored when stderr isn't a terminal")
 			for _, absent := range tc.wantAbsent {
 				assert.NotContains(t, buf.String(), absent)
 			}

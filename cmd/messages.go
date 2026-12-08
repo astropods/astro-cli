@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -564,6 +565,34 @@ func errEvalConfigureAutoAddIsOff(target string) error {
 	return fmt.Errorf("auto-add is off for %s; add --auto-add on to turn it on with these settings", target)
 }
 
+func errEvalConfigureAutoRunValue(value string) error {
+	return fmt.Errorf("--auto-run must be on or off, got %q", value)
+}
+
+func errEvalConfigureSampleRate(value string) error {
+	return fmt.Errorf("--auto-run-sample-rate must be a number greater than 0 and at most 1, got %q", value)
+}
+
+func errEvalConfigureDailyCap(value string) error {
+	return fmt.Errorf("--auto-run-daily-cap must be a whole number of at least 1, got %q", value)
+}
+
+func errEvalConfigureAutoRunOffWithSettings() error {
+	return fmt.Errorf("--auto-run off can't be combined with other --auto-run-* flags")
+}
+
+func errEvalConfigureAutoRunIsOff(target string) error {
+	return fmt.Errorf("auto-run is off for %s; add --auto-run on to turn it on with these settings", target)
+}
+
+func errEvalConfigureAutoRunNotSaved(target string, err error) error {
+	return fmt.Errorf("auto-add was saved for %s, but auto-run was not: %w", target, err)
+}
+
+func errEvalConfigureAutoRunNeedsSampleRate(target string) error {
+	return fmt.Errorf("auto-run has no sample rate for %s yet; add --auto-run-sample-rate, for example 0.1", target)
+}
+
 func errEvalConfigureInvalid(message string) error {
 	return fmt.Errorf("settings rejected: %s", message)
 }
@@ -886,7 +915,7 @@ func msgContainerRestartWarning(container, state string, restarts int32, message
 	if message != "" {
 		line = fmt.Sprintf("%s: %s", line, message)
 	}
-	return line + ". Earlier crashes may be missing from the lines below."
+	return line + ". Earlier crashes may be missing from these logs."
 }
 
 func msgAlertLine(severity, title, workload, state string, since string) string {
@@ -1543,6 +1572,132 @@ func msgGatewaySettingsScope(scope claudesettings.Scope) string {
 	return "your user settings"
 }
 
+// AI Gateway administration (ast gateway policy, tools, exclusions, profile).
+
+func errGatewayRequestRejected(action, message string) error {
+	return fmt.Errorf("could not %s: %s", action, message)
+}
+
+func errGatewayPolicyNoChange() error {
+	return fmt.Errorf("nothing to change; pass at least one of --enabled, --billing, --collect-prompts, or --collect-tool-inputs")
+}
+
+func errGatewayUnknownBilling(value string, valid []string) error {
+	return fmt.Errorf("unknown billing %q; use %s", value, strings.Join(valid, " or "))
+}
+
+func errGatewayBillingSwitchNeedsYes(provider, account string) error {
+	return fmt.Errorf("switching %s in %s to subscription billing signs out everyone who signed in through Astropods; rerun with --yes to confirm", provider, account)
+}
+
+func msgGatewayConfirmBillingSwitch(provider, account string) (title, description string) {
+	return fmt.Sprintf("Switch %s in %s to subscription billing?", provider, account),
+		"Everyone who signed in through Astropods is signed out. Each developer then uses their own login and plan."
+}
+
+func errGatewayUnknownProvider(id string, valid []string) error {
+	if len(valid) == 0 {
+		return fmt.Errorf("unknown provider %q; the AI Gateway has no providers in this environment", id)
+	}
+	return fmt.Errorf("unknown provider %q; available providers: %s", id, strings.Join(valid, ", "))
+}
+
+func errGatewayUnknownTool(id, provider string, valid []string) error {
+	return fmt.Errorf("unknown tool %q for %s; available tools: %s", id, provider, strings.Join(valid, ", "))
+}
+
+func errGatewayEmptyEmail() error {
+	return fmt.Errorf("an email can't be empty")
+}
+
+func errGatewayUnknownProfileFormat(format string, valid []string) error {
+	return fmt.Errorf("unknown profile format %q; use %s", format, strings.Join(valid, ", "))
+}
+
+func errGatewayProfileExists(path string) error {
+	return fmt.Errorf("%s already exists; pass --force to replace it, or -o to write somewhere else", path)
+}
+
+func errGatewayProfileDownloadFailed(err error) error {
+	return fmt.Errorf("could not save the device profile: %w", err)
+}
+
+func msgGatewayPolicyHeading(provider, account string) string {
+	return fmt.Sprintf("AI Gateway policy for %s in %s", provider, account)
+}
+
+func msgGatewayOnOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+func msgGatewayCollected(on bool) string {
+	if on {
+		return "collected"
+	}
+	return "not collected"
+}
+
+func msgGatewayYesNo(on bool) string {
+	if on {
+		return "yes"
+	}
+	return "no"
+}
+
+func msgGatewayToolNames(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
+}
+
+func msgGatewayPolicySaved(provider, account string) string {
+	return fmt.Sprintf("✓ Saved the AI Gateway policy for %s in %s", provider, account)
+}
+
+func msgGatewayToolNotInProfile(name, billing string) string {
+	return fmt.Sprintf("! %s doesn't work with %s billing, so the device profile leaves it out until billing changes.", name, billing)
+}
+
+func msgGatewayToolChanged(name string, enabled bool) string {
+	if enabled {
+		return fmt.Sprintf("✓ Enabled %s", name)
+	}
+	return fmt.Sprintf("✓ Disabled %s", name)
+}
+
+func msgGatewayToolAlready(name string, enabled bool) string {
+	if enabled {
+		return fmt.Sprintf("%s is already enabled", name)
+	}
+	return fmt.Sprintf("%s is already disabled", name)
+}
+
+func msgGatewayNoExclusions(account string) string {
+	return fmt.Sprintf("No one in %s is excluded from prompt and tool call collection.", account)
+}
+
+func msgGatewayExclusionChanged(email string, added bool) string {
+	if added {
+		return fmt.Sprintf("✓ Excluded %s", email)
+	}
+	return fmt.Sprintf("✓ Removed the exclusion for %s", email)
+}
+
+func msgGatewayExclusionAlready(email string, added bool) string {
+	if added {
+		return fmt.Sprintf("%s is already excluded", email)
+	}
+	return fmt.Sprintf("%s isn't excluded", email)
+}
+
+func msgGatewayProfileSaved(path string) string {
+	return fmt.Sprintf("✓ Saved the device profile to %s\nDeploy it to your devices with your device management tool.", path)
+}
+
 func msgMCPServing(tools int, account string) string {
 	if account == "" {
 		return fmt.Sprintf("%s mcp: serving %d tools on stdio; not logged in, run '%s login' first", buildinfo.BinaryName, tools, buildinfo.BinaryName)
@@ -1648,50 +1803,155 @@ func msgDeployFileEnvironmentFailed(env string, err error) string {
 }
 
 func msgDeployFilePlan(plan deployPlan) string {
-	var b strings.Builder
-	line := func(label, value string) {
-		fmt.Fprintf(&b, "    %-18s %s\n", label, value)
+	bold := func(s string) string { return colorBold + s + colorReset }
+	faint := func(s string) string { return colorDim + s + colorReset }
+	changed := func(before, after string) string {
+		if before == "" {
+			before = "none"
+		}
+		return faint(before+" →") + " " + bold(after)
 	}
+	kept := append([]string(nil), plan.Kept...)
+
+	type line struct{ label, value string }
+	var lines []line
 	switch {
 	case plan.New:
-		line(plan.Build.Label, plan.Build.After+" (latest registered)")
+		lines = append(lines, line{"Build", bold(plan.Build.After) + "  " + faint("latest registered")})
 	case plan.Build.Before == plan.Build.After && plan.Latest != "":
-		line(plan.Build.Label, plan.Build.After+" (kept; "+plan.Latest+" is newer, deploy it with --build "+plan.Latest+")")
+		lines = append(lines, line{"Build", faint(plan.Build.After) + "  " + faint("kept, "+plan.Latest+" is newer: use --build "+plan.Latest)})
 	case plan.Build.Before == plan.Build.After && !plan.Pinned:
-		line(plan.Build.Label, plan.Build.After+" (kept, the latest build)")
+		lines = append(lines, line{"Build", faint(plan.Build.After) + "  " + faint("kept, the latest build")})
 	case plan.Build.Before == plan.Build.After:
-		line(plan.Build.Label, plan.Build.After+" (unchanged)")
+		lines = append(lines, line{"Build", faint(plan.Build.After) + "  " + faint("unchanged")})
 	default:
-		line(plan.Build.Label, plan.Build.Before+" → "+plan.Build.After)
+		lines = append(lines, line{"Build", changed(plan.Build.Before, plan.Build.After)})
 	}
 	for _, r := range plan.Rows {
 		after := r.After
 		if after == "" {
 			after = "none"
 		}
-		switch {
-		case plan.New:
-			line(r.Label, after)
-		case r.NotCompared:
-			line(r.Label, "set "+after)
-		case r.Before == r.After:
-			line(r.Label, after+" (unchanged)")
-		default:
-			before := r.Before
-			if before == "" {
-				before = "none"
+		if !plan.New && !r.NotCompared && r.Before == r.After {
+			kept = append(kept, strings.TrimSpace(strings.ToLower(r.Label)+" "+r.Key))
+			continue
+		}
+		value := bold(after)
+		if !plan.New && !r.NotCompared {
+			value = changed(r.Before, after)
+		}
+		if r.Key != "" {
+			value = r.Key + "  " + value
+		}
+		lines = append(lines, line{r.Label, value})
+	}
+
+	var resources []deployPlanResource
+	for _, r := range plan.Resources {
+		if r.Before != nil && *r.Before == r.After {
+			kept = append(kept, r.Name+" sizing")
+			continue
+		}
+		resources = append(resources, r)
+	}
+
+	width := 0
+	for _, l := range lines {
+		width = max(width, len(l.label))
+	}
+	width += 3
+	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(w-len(s), 0)) }
+
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString("    " + pad(l.label, width) + l.value + "\n")
+	}
+
+	if len(resources) > 0 {
+		cell := func(before *deployPlanSizing, get func(deployPlanSizing) string, after deployPlanSizing) (plain, styled string) {
+			a := get(after)
+			if a == "" {
+				a = "-"
 			}
-			line(r.Label, before+" → "+after)
+			if before == nil || get(*before) == get(after) {
+				if a == "-" {
+					return a, faint(a)
+				}
+				return a, bold(a)
+			}
+			bv := get(*before)
+			if bv == "" {
+				bv = "-"
+			}
+			return bv + " → " + a, faint(bv+" →") + " " + bold(a)
+		}
+		type column struct {
+			title string
+			get   func(deployPlanSizing) string
+		}
+		columns := []column{
+			{"SIZING", func(s deployPlanSizing) string { return s.Mode }},
+			{"CPU", func(s deployPlanSizing) string { return s.CPU }},
+			{"MEMORY", func(s deployPlanSizing) string { return s.Memory }},
+		}
+		optional := []column{
+			{"HA", func(s deployPlanSizing) string { return s.HA }},
+			{"STORAGE", func(s deployPlanSizing) string { return s.Storage }},
+		}
+		for _, c := range optional {
+			if slices.ContainsFunc(resources, func(r deployPlanResource) bool {
+				return c.get(r.After) != "" || (r.Before != nil && c.get(*r.Before) != "")
+			}) {
+				columns = append(columns, c)
+			}
+		}
+		nameWidth := len("NAME")
+		for _, r := range resources {
+			nameWidth = max(nameWidth, len(r.Name))
+		}
+		widths := make([]int, len(columns))
+		cells := make([][][2]string, len(resources))
+		for i, r := range resources {
+			cells[i] = make([][2]string, len(columns))
+			for j, c := range columns {
+				plain, styled := cell(r.Before, c.get, r.After)
+				cells[i][j] = [2]string{plain, styled}
+				widths[j] = max(widths[j], len([]rune(plain)), len(c.title))
+			}
+		}
+		const gap = "   "
+		padTo := func(plain, styled string, w int) string {
+			return styled + strings.Repeat(" ", max(w-len([]rune(plain)), 0)) + gap
+		}
+		b.WriteString("\n    " + pad("NAME", nameWidth) + gap)
+		for j, c := range columns {
+			b.WriteString(padTo(c.title, c.title, widths[j]))
+		}
+		b.WriteString("\n")
+		for i, r := range resources {
+			b.WriteString("    " + pad(r.Name, nameWidth) + gap)
+			for j := range columns {
+				b.WriteString(padTo(cells[i][j][0], cells[i][j][1], widths[j]))
+			}
+			b.WriteString("\n")
 		}
 	}
-	if len(plan.Kept) > 0 {
-		verb := "kept"
+
+	if len(kept) > 0 {
+		heading := "Kept: "
 		if plan.New {
-			verb = "defaults"
+			heading = "Defaults: "
 		}
-		line("not in file", strings.Join(plan.Kept, ", ")+" ("+verb+")")
+		b.WriteString("\n    " + faint(heading+strings.Join(kept, ", ")) + "\n")
 	}
-	return b.String()
+	return strings.Join(trimLineEnds(strings.Split(b.String(), "\n")), "\n")
+}
+
+func trimLineEnds(lines []string) []string {
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	return lines
 }
 
 func msgDeployFileNothingDeployed(total int) string {
@@ -1820,4 +2080,71 @@ func msgInsightsDailyTopFive() string {
 
 func msgInsightsMore(shown, total int) string {
 	return fmt.Sprintf("Showing %d of %d. Use --offset %d for the next page.", shown, total, shown)
+}
+
+// msgPushSuccess is the summary after a push: what was pushed, where to view
+// it, and the command that deploys it.
+func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
+	bold := func(s string) string { return colorBold + s + colorReset }
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n%s✓%s Pushed %s\n\n", colorGreen, colorReset, bold(name))
+	rows := [][2]string{{"Build", build}}
+	if visibility != "" {
+		rows = append(rows, [2]string{"Visibility", visibility})
+	}
+	rows = append(rows, [2]string{"View", url})
+	for _, r := range rows {
+		fmt.Fprintf(&b, "    %-13s%s\n", r[0], bold(r[1]))
+	}
+	fmt.Fprintf(&b, "\n    %sDeploy it:%s  %s\n\n", colorDim, colorReset, deployCommand)
+	return b.String()
+}
+
+func msgNoLogsFound(window time.Duration) string {
+	if window >= 24*time.Hour {
+		return fmt.Sprintf("No logs found in the last %s.", formatLogWindow(window))
+	}
+	if window >= 2*time.Hour {
+		return fmt.Sprintf("No logs found in the last %s. Widen the window with --since.", formatLogWindow(window))
+	}
+	return fmt.Sprintf("No logs found in the last %s. Widen the window with --since, for example --since 2h.", formatLogWindow(window))
+}
+
+// formatLogWindow drops the zero units Duration.String adds ("15m0s" becomes "15m") and writes whole days as days.
+func formatLogWindow(window time.Duration) string {
+	if window >= 24*time.Hour && window%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd", window/(24*time.Hour))
+	}
+	s := window.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+func msgTelemetryNotice(binary string) string {
+	return "Notice: Astropods collects anonymous usage data to improve the CLI.\nRun `" + binary + " settings update --telemetry off` to opt out.\n"
+}
+
+func msgLogsCapped(lines int, window time.Duration) string {
+	return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
+}
+
+func errInvalidDuration(value string) error {
+	return fmt.Errorf("invalid duration %q: use a number with a unit such as 90m, 2h, or 7d", value)
+}
+
+func errLogsSinceNotPositive(since time.Duration) error {
+	return fmt.Errorf("--since must be a positive duration, got %s", formatLogWindow(since))
+}
+
+func errLogsSinceTooShort(since time.Duration) error {
+	return fmt.Errorf("--since must be at least 1s, got %s", formatLogWindow(since))
+}
+
+func errLogsSinceWithTail() error {
+	return errors.New("--since cannot be used with --tail, which streams from now")
 }

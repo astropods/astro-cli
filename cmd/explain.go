@@ -56,12 +56,14 @@ func printExplain(astroSpec *spec.AstroSpec, specDir, workingDir string) error {
 	printInputList(astroSpec.Agent.Inputs, "  ")
 	fmt.Println()
 
+	printPorts(astroSpec.Agent)
+
 	// ── Models ──────────────────────────────────────────────────────────────
 	if len(astroSpec.Models) > 0 {
-		sectionHeader("Models", "AI inference servers")
+		sectionHeader("Models", "LLM providers")
 		for _, name := range sortedKeys(astroSpec.Models) {
 			model := astroSpec.Models[name]
-			printModelEntry(name, model, astroSpec, specDir, workingDir)
+			printModelEntry(name, model, astroSpec)
 		}
 		fmt.Println()
 	}
@@ -81,7 +83,7 @@ func printExplain(astroSpec *spec.AstroSpec, specDir, workingDir string) error {
 		sectionHeader("Tools", "callable capabilities")
 		for _, name := range sortedKeys(astroSpec.Integrations) {
 			tool := astroSpec.Integrations[name]
-			printIntegrationEntry(name, tool, astroSpec, specDir, workingDir)
+			printIntegrationEntry(name, tool, astroSpec)
 		}
 		fmt.Println()
 	}
@@ -172,10 +174,7 @@ func printExplain(astroSpec *spec.AstroSpec, specDir, workingDir string) error {
 
 // ── Component printers ───────────────────────────────────────────────────────
 
-func printModelEntry(name string, model spec.Model, s *spec.AstroSpec, specDir, workingDir string) {
-	mc := model.ResolvedContainer()
-
-	// Title line
+func printModelEntry(name string, model spec.Model, s *spec.AstroSpec) {
 	fmt.Printf("\n  %s%s%s", colorCyan, name, colorReset)
 	if model.Provider != "" {
 		provType := providerKind(model.Provider, "models", s)
@@ -183,26 +182,11 @@ func printModelEntry(name string, model spec.Model, s *spec.AstroSpec, specDir, 
 	}
 	fmt.Println()
 
-	if model.DeploysContainer(s.Providers) {
-		if model.Container != nil && model.Container.Build != nil {
-			resolved := resolvePath(model.Container.Build.Context, specDir, workingDir)
-			fmt.Printf("    build:  %s%s%s\n", colorYellow, resolved, colorReset)
-		} else if mc.Image != "" {
-			fmt.Printf("    image:  %s%s%s\n", colorDim, mc.Image, colorReset)
-		}
-		if mc.Port > 0 {
-			fmt.Printf("    port:   %d\n", mc.Port)
-		}
-		if len(model.ResolvedModels()) > 0 {
-			fmt.Printf("    model:  %s%s%s\n", colorDim, strings.Join(model.ResolvedModels(), ", "), colorReset)
-		}
+	if len(model.ResolvedModels()) > 0 {
+		fmt.Printf("    model:  %s%s%s\n", colorDim, strings.Join(model.ResolvedModels(), ", "), colorReset)
 	}
 
-	// Output: what this component injects into the agent env
 	printComponentOutput(s, "models", name, model.Provider, s)
-
-	// Component-specific inputs
-	printInputList(model.Inputs, "    ")
 }
 
 func printKnowledgeEntry(name string, k spec.Knowledge, s *spec.AstroSpec, specDir, workingDir string) {
@@ -232,30 +216,15 @@ func printKnowledgeEntry(name string, k spec.Knowledge, s *spec.AstroSpec, specD
 	printInputList(k.Inputs, "    ")
 }
 
-func printIntegrationEntry(name string, tool spec.Integration, s *spec.AstroSpec, specDir, workingDir string) {
+func printIntegrationEntry(name string, tool spec.Integration, s *spec.AstroSpec) {
 	fmt.Printf("\n  %s%s%s", colorCyan, name, colorReset)
 	if tool.Provider != "" {
 		provType := providerKind(tool.Provider, "integrations", s)
 		fmt.Printf("  %s%s  ·  %s%s", colorDim, tool.Provider, provType, colorReset)
-	} else {
-		fmt.Printf("  %s(container)%s", colorDim, colorReset)
 	}
 	fmt.Println()
 
-	if tool.Container != nil {
-		if tool.Container.Build != nil {
-			resolved := resolvePath(tool.Container.Build.Context, specDir, workingDir)
-			fmt.Printf("    build:  %s%s%s\n", colorYellow, resolved, colorReset)
-		} else if tool.Container.Image != "" {
-			fmt.Printf("    image:  %s%s%s\n", colorDim, tool.Container.Image, colorReset)
-		}
-		if tool.Container.Port > 0 {
-			fmt.Printf("    port:   %d\n", tool.Container.Port)
-		}
-	}
-
 	printComponentOutput(s, "integrations", name, tool.Provider, s)
-	printInputList(tool.Inputs, "    ")
 }
 
 func printIngestionEntry(name string, ing spec.Ingestion, s *spec.AstroSpec, specDir, workingDir string) {
@@ -349,14 +318,10 @@ func printAgentReceives(s *spec.AstroSpec) {
 	sort.Strings(credRequired)
 	sort.Strings(credOptional)
 
-	// Non-secret custom provider variables (injected as plain env vars)
 	var plainProviderVars []string
-	for provName, cp := range referencedCustomProviders(s) {
-		prefix := spec.SanitizeEnvName(provName)
-		for _, v := range cp.Variables {
-			if !v.Secret {
-				plainProviderVars = append(plainProviderVars, prefix+"_"+v.Name)
-			}
+	for key, pv := range spec.CustomProviderVariableKeys(s) {
+		if !pv.Variable.Secret {
+			plainProviderVars = append(plainProviderVars, key)
 		}
 	}
 	sort.Strings(plainProviderVars)
@@ -432,22 +397,17 @@ func collectWarnings(s *spec.AstroSpec) []string {
 		autoEnv[key] = desc
 	}
 
-	// Custom provider non-secret variables (secrets already covered above).
-	for provName, cp := range referencedCustomProviders(s) {
-		prefix := spec.SanitizeEnvName(provName)
-		for _, v := range cp.Variables {
-			if v.Secret {
-				continue // already in AllAgentAutoEnvKeys via AllCredentialKeys
-			}
-			key := prefix + "_" + v.Name
-			desc := fmt.Sprintf("provider %s%s%s", colorCyan, provName, colorReset)
-			if prev, ok := autoEnv[key]; ok {
-				warnings = append(warnings, fmt.Sprintf(
-					"Env var %s%s%s is claimed by both %s and %s.",
-					colorBold, key, colorReset, prev, desc))
-			}
-			autoEnv[key] = desc
+	for key, pv := range spec.CustomProviderVariableKeys(s) {
+		if pv.Variable.Secret {
+			continue
 		}
+		desc := fmt.Sprintf("provider %s%s%s", colorCyan, pv.Provider, colorReset)
+		if prev, ok := autoEnv[key]; ok {
+			warnings = append(warnings, fmt.Sprintf(
+				"Env var %s%s%s is claimed by both %s and %s.",
+				colorBold, key, colorReset, prev, desc))
+		}
+		autoEnv[key] = desc
 	}
 
 	// System-reserved keys
@@ -472,22 +432,10 @@ func collectWarnings(s *spec.AstroSpec) []string {
 			}
 		}
 	}
-	for name, m := range s.Models {
-		if m.Container != nil {
-			checkEnv(m.Container.Environment,
-				fmt.Sprintf("Model %s%s%s", colorCyan, name, colorReset))
-		}
-	}
 	for name, k := range s.Knowledge {
 		if k.Container != nil {
 			checkEnv(k.Container.Environment,
 				fmt.Sprintf("Knowledge %s%s%s", colorCyan, name, colorReset))
-		}
-	}
-	for name, t := range s.Integrations {
-		if t.Container != nil {
-			checkEnv(t.Container.Environment,
-				fmt.Sprintf("Tool %s%s%s", colorCyan, name, colorReset))
 		}
 	}
 	for name, ing := range s.Ingestion {
@@ -497,15 +445,6 @@ func collectWarnings(s *spec.AstroSpec) []string {
 
 	// Duplicate ports
 	portUsers := make(map[int][]string)
-	for name, m := range s.Models {
-		if !m.DeploysContainer(s.Providers) {
-			continue
-		}
-		if mc := m.ResolvedContainer(); mc.Port > 0 {
-			portUsers[mc.Port] = append(portUsers[mc.Port],
-				fmt.Sprintf("model %s%s%s", colorCyan, name, colorReset))
-		}
-	}
 	for name, k := range s.Knowledge {
 		if k.IsProviderMode() && spec.IsCloudKnowledgeProvider(k.Provider) {
 			continue // cloud providers have no container
@@ -513,12 +452,6 @@ func collectWarnings(s *spec.AstroSpec) []string {
 		if kc := k.ResolvedContainer(); kc.Port > 0 {
 			portUsers[kc.Port] = append(portUsers[kc.Port],
 				fmt.Sprintf("knowledge %s%s%s", colorCyan, name, colorReset))
-		}
-	}
-	for name, t := range s.Integrations {
-		if t.Container != nil && t.Container.Port > 0 {
-			portUsers[t.Container.Port] = append(portUsers[t.Container.Port],
-				fmt.Sprintf("integration %s%s%s", colorCyan, name, colorReset))
 		}
 	}
 	for port, users := range portUsers {
@@ -598,6 +531,36 @@ func printInputSummaryLine(inp spec.Input, indent, scope string) {
 
 // ── Misc helpers ─────────────────────────────────────────────────────────────
 
+func printPorts(c spec.Container) {
+	names := c.SortedPortNames()
+	if len(names) == 0 {
+		return
+	}
+	sectionHeader("Ports", "ports the agent container listens on")
+	ports := c.ResolvedPorts()
+	frontend := c.FrontendPortName()
+	for _, name := range names {
+		p := ports[name]
+		var tags []string
+		switch {
+		case name == frontend:
+			tags = append(tags, "frontend")
+		case p.Expose:
+			tags = append(tags, "public, open")
+		default:
+			tags = append(tags, "internal")
+		}
+		if name == frontend && c.UsesDefaultFrontendPort() {
+			tags = append(tags, "default")
+		}
+		fmt.Printf("  %s%s%s  %d/%s  %s(%s)%s  %s\n", colorBold, name, colorReset, p.Port, p.EffectiveProtocol(), colorDim, strings.Join(tags, ", "), colorReset, spec.PortEnvName(name))
+	}
+	if _, p, ok := c.FrontendPort(); ok {
+		fmt.Printf("  %sPORT=%d%s\n", colorDim, p.Port, colorReset)
+	}
+	fmt.Println()
+}
+
 func sectionHeader(title, subtitle string) {
 	fmt.Printf("%s%s%s  %s%s%s\n", colorBold, colorBlue, title, colorDim, subtitle, colorReset)
 }
@@ -626,10 +589,8 @@ func isSectionCloudProvider(provider, section string) bool {
 func referencedCustomProviders(s *spec.AstroSpec) map[string]spec.CustomProvider {
 	out := make(map[string]spec.CustomProvider)
 	for _, m := range s.Models {
-		if m.IsProviderMode() {
-			if cp, ok := s.Providers[m.Provider]; ok {
-				out[m.Provider] = cp
-			}
+		if cp, ok := s.Providers[m.Provider]; ok {
+			out[m.Provider] = cp
 		}
 	}
 	for _, k := range s.Knowledge {
@@ -640,10 +601,8 @@ func referencedCustomProviders(s *spec.AstroSpec) map[string]spec.CustomProvider
 		}
 	}
 	for _, t := range s.Integrations {
-		if t.IsProviderMode() {
-			if cp, ok := s.Providers[t.Provider]; ok {
-				out[t.Provider] = cp
-			}
+		if cp, ok := s.Providers[t.Provider]; ok {
+			out[t.Provider] = cp
 		}
 	}
 	return out

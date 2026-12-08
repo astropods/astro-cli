@@ -15,6 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/astropods/astro-cli/internal/auth"
+	"github.com/astropods/astro-cli/internal/buildinfo"
+	"github.com/astropods/astro-cli/internal/envvar"
+	"github.com/astropods/astro-cli/internal/telemetry"
 )
 
 func TestPrintExecutionErrorFormatsDirtyPushFailure(t *testing.T) {
@@ -196,4 +199,21 @@ func TestPrintExecutionErrorPointsAppsAtSupportedCommands(t *testing.T) {
 				"an app gets the supported-commands hint only when the server refuses it as a non-person: %s", output.String())
 		})
 	}
+}
+
+func TestFirstRunNoticeWaitsForAPersonWhenRunUnderMCP(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	t.Setenv(envvar.Via, "mcp")
+	var mcpChild bytes.Buffer
+	printFirstRunNotice(&mcpChild)
+	assert.Empty(t, mcpChild.String(), "an MCP child's stderr reaches the client, not the person")
+	assert.False(t, telemetry.LoadConfig(buildinfo.BinaryName).Noticed, "the notice stays unshown for the person's next run")
+
+	t.Setenv(envvar.Via, "")
+	var first, second bytes.Buffer
+	printFirstRunNotice(&first)
+	printFirstRunNotice(&second)
+	assert.Equal(t, msgTelemetryNotice(buildinfo.BinaryName)+"\n", first.String())
+	assert.Empty(t, second.String(), "the notice prints once per install")
 }
