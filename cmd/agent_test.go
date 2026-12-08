@@ -619,6 +619,7 @@ func TestAgentLogs(t *testing.T) {
 		wantContainer  string
 	}{
 		{name: "default agent workload, no container", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent", wantContainer: ""},
+		{name: "logs print one line per entry with no header", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantExactOut: "2026-01-01T10:00:00Z INFO agent started\n", wantWorkload: "my-agent-agent"},
 		{name: "agent/messaging selects container", workload: "agent/messaging", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent", wantContainer: "messaging"},
 		{name: "agent/app selects container", workload: "agent/app", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent", wantContainer: "app"},
 		{name: "unknown container rejected locally", workload: "agent/collector", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
