@@ -670,7 +670,10 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 
 func runAgentLogs(cmd *cobra.Command, args []string) error {
 	tail, _ := cmd.Flags().GetBool("tail")
-	window, _ := cmd.Flags().GetDuration("since")
+	window, err := cmd.Flags().GetDuration("since")
+	if err != nil {
+		return err
+	}
 	if tail && cmd.Flags().Changed("since") {
 		return errLogsSinceWithTail()
 	}
