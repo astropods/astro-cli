@@ -34,8 +34,11 @@ func (d *daysDuration) Set(s string) error {
 		return nil
 	}
 
+	if !isDecimal(days) || strings.HasPrefix(remainder, "+") || strings.HasPrefix(remainder, "-") {
+		return errInvalidDuration(s)
+	}
 	count, err := strconv.ParseFloat(days, 64)
-	if err != nil || math.IsNaN(count) || count < 0 || count > maxDurationDays || strings.HasPrefix(remainder, "+") || strings.HasPrefix(remainder, "-") {
+	if err != nil || count > maxDurationDays {
 		return errInvalidDuration(s)
 	}
 	total := time.Duration(count * float64(24*time.Hour))
@@ -51,6 +54,23 @@ func (d *daysDuration) Set(s string) error {
 	}
 	*d = daysDuration(total)
 	return nil
+}
+
+// isDecimal reports whether s is a number in time.ParseDuration's syntax:
+// digits with at most one decimal point, and at least one digit.
+func isDecimal(s string) bool {
+	digits, dots := 0, 0
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '.':
+			dots++
+		default:
+			return false
+		}
+	}
+	return digits > 0 && dots <= 1
 }
 
 // String and Type match pflag's duration flag, so GetDuration reads this one.

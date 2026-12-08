@@ -34,7 +34,14 @@ func TestDaysDurationSet(t *testing.T) {
 		{name: "empty", in: "", wantErr: errInvalidDuration("")},
 		{name: "infinity", in: "infd", wantErr: errInvalidDuration("infd")},
 		{name: "not a number", in: "nand", wantErr: errInvalidDuration("nand")},
-		{name: "more days than a duration holds", in: "1e9d", wantErr: errInvalidDuration("1e9d")},
+		{name: "exponent notation", in: "1e9d", wantErr: errInvalidDuration("1e9d")},
+		{name: "a hex float", in: "0x1p4d", wantErr: errInvalidDuration("0x1p4d")},
+		{name: "digit separators", in: "1_0d", wantErr: errInvalidDuration("1_0d")},
+		{name: "two decimal points", in: "1.2.3d", wantErr: errInvalidDuration("1.2.3d")},
+		{name: "a bare decimal point", in: ".d", wantErr: errInvalidDuration(".d")},
+		{name: "a leading decimal point, as time.ParseDuration allows", in: ".5d", want: 12 * time.Hour},
+		{name: "a trailing decimal point, as time.ParseDuration allows", in: "1.d", want: 24 * time.Hour},
+		{name: "a plus sign", in: "+2d", want: 48 * time.Hour},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
