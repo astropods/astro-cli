@@ -98,6 +98,12 @@ func TestMsgNoLogsFound(t *testing.T) {
 	}
 }
 
+func TestMsgContainerRestartWarning(t *testing.T) {
+	assert.Equal(t, "! app is waiting after 12 restarts: The container keeps crashing on startup. Earlier crashes may be missing from these logs.",
+		msgContainerRestartWarning("app", "Waiting", 12, "The container keeps crashing on startup"))
+	assert.Equal(t, "! app is waiting. Earlier crashes may be missing from these logs.", msgContainerRestartWarning("app", "Waiting", 0, ""))
+}
+
 func TestMsgLogsCapped(t *testing.T) {
 	assert.Equal(t, "Showed the newest 500 lines, so older lines in the last 7d may be missing.", msgLogsCapped(500, 7*24*time.Hour))
 	assert.Equal(t, "Showed the newest 500 lines, so older lines in the last 2h may be missing.", msgLogsCapped(500, 2*time.Hour))

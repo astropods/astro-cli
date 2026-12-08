@@ -915,7 +915,7 @@ func msgContainerRestartWarning(container, state string, restarts int32, message
 	if message != "" {
 		line = fmt.Sprintf("%s: %s", line, message)
 	}
-	return line + ". Earlier crashes may be missing from the lines below."
+	return line + ". Earlier crashes may be missing from these logs."
 }
 
 func msgAlertLine(severity, title, workload, state string, since string) string {
