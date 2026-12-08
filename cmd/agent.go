@@ -127,8 +127,8 @@ func init() {
 	agentRestartCmd.MarkFlagRequired("component") //nolint:errcheck,gosec
 	agentLogsCmd.Flags().String("workload", "", "Workload to read logs from, optionally with a container suffix (workload[/container]). Workload accepts the full name (e.g. my-agent-knowledge-vectors), an entry-name suffix (e.g. vectors), or a component (agent, messaging, collector). Container picks a specific container in the pod (e.g. agent/messaging); omitting it reads logs from all containers in the workload. Defaults to the agent workload.")
 	since := daysDuration(agentLogsDefaultWindow)
-	agentLogsCmd.Flags().Var(&since, "since", fmt.Sprintf("How far back to read, for example 2h or 7d. Returns at most the newest %d lines in that window. Cannot be used with --tail", agentLogsTailLines))
-	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time")
+	agentLogsCmd.Flags().Var(&since, "since", fmt.Sprintf("How far back to read, for example 2h or 7d. Returns at most the newest %d lines in that window", agentLogsTailLines))
+	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since")
 }
 
 type agentDeployment struct {
@@ -786,11 +786,14 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	printed, err := printLogs(w, bytes.NewReader(raw), window)
+	printed, err := printLogs(w, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
-	if printed >= agentLogsTailLines {
+	switch {
+	case printed == 0:
+		fmt.Fprintln(cmd.ErrOrStderr(), msgNoLogsFound(window)) //nolint:errcheck,gosec
+	case printed >= agentLogsTailLines:
 		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsCapped(agentLogsTailLines, window)) //nolint:errcheck,gosec
 	}
 	return nil

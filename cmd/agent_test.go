@@ -614,6 +614,7 @@ func TestAgentLogs(t *testing.T) {
 		wantOut        string
 		wantExactOut   string
 		wantErrOut     string
+		wantNoOut      bool
 		wantWorkload   string
 		wantContainer  string
 	}{
@@ -623,9 +624,9 @@ func TestAgentLogs(t *testing.T) {
 		{name: "unknown container rejected locally", workload: "agent/collector", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
 		{name: "with --id skips lookup", useID: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--tail streams SSE", tail: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "empty logs name the default window", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: agentLogsDefaultWindow, wantExactOut: "No logs found in the last 15m. Widen the window with --since, for example --since 2h.\n", wantWorkload: "my-agent-agent"},
-		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantExactOut: "No logs found in the last 2h. Widen the window with --since.\n", wantWorkload: "my-agent-agent"},
-		{name: "--since accepts days", since: "2d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 48 * time.Hour, wantExactOut: "No logs found in the last 2d.\n", wantWorkload: "my-agent-agent"},
+		{name: "empty logs name the default window", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: agentLogsDefaultWindow, wantNoOut: true, wantErrOut: msgNoLogsFound(agentLogsDefaultWindow) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantNoOut: true, wantErrOut: msgNoLogsFound(2*time.Hour) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--since accepts days", since: "2d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 48 * time.Hour, wantNoOut: true, wantErrOut: msgNoLogsFound(48*time.Hour) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "a full page of logs notes the cap on stderr", since: "7d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantWindow: 7 * 24 * time.Hour, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsTailLines, 7*24*time.Hour) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--since rejects zero", since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceNotPositive(0).Error()},
 		{name: "--since rejects a negative duration", since: "-5m", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceNotPositive(-5 * time.Minute).Error()},
@@ -719,12 +720,14 @@ func TestAgentLogs(t *testing.T) {
 				}
 			} else {
 				require.NoError(t, err)
-				if tc.wantExactOut != "" {
+				if tc.wantNoOut {
+					assert.Empty(t, buf.String(), "hints go to stderr so piped stdout holds only log lines")
+				} else if tc.wantExactOut != "" {
 					assert.Equal(t, tc.wantExactOut, buf.String())
 				} else {
 					assert.Contains(t, buf.String(), tc.wantOut)
 				}
-				assert.Equal(t, tc.wantErrOut, errBuf.String(), "only a full page should write the cap note to stderr")
+				assert.Equal(t, tc.wantErrOut, errBuf.String(), "stderr holds only the empty-result hint or the cap note")
 				if tc.wantWindow != 0 {
 					since, err := time.Parse(time.RFC3339, capturedSince)
 					require.NoError(t, err, "server should receive an RFC3339 since")
