@@ -169,7 +169,7 @@ func touch(path string) error {
 	return f.Close()
 }
 
-func TestPrintExecutionErrorPointsAppsAtSupportedCommands(t *testing.T) {
+func TestPrintExecutionErrorTellsAnAppWhenTheCommandNeedsAPerson(t *testing.T) {
 	memberOnly := newAPIError(http.StatusForbidden, []byte(`{"error":"this endpoint requires a signed-in member"}`))
 	scopeDenied := newAPIError(http.StatusForbidden, []byte(`{"error":"permission denied","code":"AUTHORIZATION_DENIED","action":"deployment:read"}`))
 	tests := []struct {
@@ -196,7 +196,7 @@ func TestPrintExecutionErrorPointsAppsAtSupportedCommands(t *testing.T) {
 			printExecutionError(&output, tt.err)
 
 			assert.Equal(t, tt.wantHint, strings.Contains(output.String(), msgMachineCommandUnsupported()),
-				"an app gets the supported-commands hint only when the server refuses it as a non-person: %s", output.String())
+				"an app gets the needs-a-person hint only when the server refuses it as a non-person: %s", output.String())
 		})
 	}
 }
