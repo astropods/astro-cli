@@ -34,9 +34,9 @@ var chatReconnectDelay = time.Second
 // chatWorkerPorts lists the ports a local chat UI worker may listen on.
 var chatWorkerPorts = chatUIPorts
 
-// chatMaxEarlyFinishes bounds how often a finish that came before any of the
-// turn's own output sends the command back to the stream.
-const chatMaxEarlyFinishes = 3
+// chatHistoryPoll is how often the command reads the conversation while it
+// waits for a turn whose stream it could not follow.
+var chatHistoryPoll = time.Second
 
 // messageLimitReachedCode is the sidecar's error token for a conversation at
 // its message cap. It arrives in the body's error field, not its code.
@@ -180,8 +180,8 @@ func runChatTurn(cmd *cobra.Command, target chatTarget, followUp, prompt string)
 	})
 	defer silence.Stop()
 
-	// Open the stream before the send: a fresh stream replays nothing, so a
-	// reply that starts before it opens would be lost.
+	// Open the stream before the send: a stream opened with no cursor gets only
+	// live events, so a reply that starts before it opens would be lost.
 	status, resp, err := apiStreamResponse(ctx, streamURL, target.token, nil, target.verbose)
 	if err != nil {
 		return chatError(status, err, target.label, followUp)
@@ -256,11 +256,12 @@ type chatTurn struct {
 // A finish before any chunk may not be this turn's. A stream opened with no
 // cursor, as a follow-up's first stream is, gets a finish from the sidecar
 // when the conversation's last message is the assistant's, which is the
-// previous turn's until the send lands. So such a finish is checked against
-// the conversation: while the turn is in flight, the command reads on from
-// the finish; once it is over, the command prints the reply from history.
+// previous turn's until the send lands. That finish carries the previous
+// turn's last id, and the stream can't resume from it: once this turn stores
+// its first event, the sidecar answers that cursor with one more finish, past
+// the turn's start. So the command leaves the stream and takes the whole
+// reply from the conversation once the turn is over.
 func (t *chatTurn) follow(ctx context.Context, body io.ReadCloser) error {
-	earlyFinishes := 0
 	for {
 		err := readSSE(body, t.handle)
 		body.Close() //nolint:errcheck,gosec
@@ -268,12 +269,7 @@ func (t *chatTurn) follow(ctx context.Context, body io.ReadCloser) error {
 			return errChatEventTooLarge()
 		}
 		if t.finished && !t.ended {
-			t.finished = false
-			earlyFinishes++
-			done, err := t.settleEarlyFinish(earlyFinishes)
-			if done || err != nil {
-				return err
-			}
+			return t.replyFromHistory(ctx)
 		}
 		if t.ended {
 			return t.err
@@ -286,24 +282,32 @@ func (t *chatTurn) follow(ctx context.Context, body io.ReadCloser) error {
 	}
 }
 
-// settleEarlyFinish asks the conversation whether a finish that came before
-// any chunk ended this turn. It reports done once the turn is over, after
-// printing the reply that history holds.
-func (t *chatTurn) settleEarlyFinish(count int) (bool, error) {
-	h, err := t.history()
-	if err != nil {
-		return true, err
-	}
-	if !h.AssistantStreaming {
-		if n := len(h.Messages); n > 0 && h.Messages[n-1].Role == "assistant" {
-			t.print(h.Messages[n-1].Content)
+// replyFromHistory reads the conversation until its turn is over, then
+// prints the reply it holds. Each read that finds the turn in flight counts as
+// an event, so the silence timer ends the wait only when the server stops
+// answering.
+func (t *chatTurn) replyFromHistory(ctx context.Context) error {
+	for {
+		h, err := t.history()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
 		}
-		return true, nil
+		if !h.AssistantStreaming {
+			if n := len(h.Messages); n > 0 && h.Messages[n-1].Role == "assistant" {
+				t.print(h.Messages[n-1].Content)
+			}
+			return nil
+		}
+		t.onEvent()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(chatHistoryPoll):
+		}
 	}
-	if count >= chatMaxEarlyFinishes {
-		return true, errChatReplyNotArriving()
-	}
-	return false, nil
 }
 
 // reconnect reopens the stream from the last event id. A network failure

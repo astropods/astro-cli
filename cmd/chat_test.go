@@ -227,9 +227,9 @@ func runChatTest(t *testing.T, srv *chatTestServer, run chatRun, prompt string) 
 		require.NoError(t, chatCmd.Flags().Set("conversation", run.conversation))
 		t.Cleanup(func() { _ = chatCmd.Flags().Set("conversation", "") })
 	}
-	silence, delay := chatSilence, chatReconnectDelay
-	chatSilence, chatReconnectDelay = 2*time.Second, 0
-	t.Cleanup(func() { chatSilence, chatReconnectDelay = silence, delay })
+	silence, delay, poll := chatSilence, chatReconnectDelay, chatHistoryPoll
+	chatSilence, chatReconnectDelay, chatHistoryPoll = 2*time.Second, 0, 0
+	t.Cleanup(func() { chatSilence, chatReconnectDelay, chatHistoryPoll = silence, delay, poll })
 
 	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 	chatCmd.SetOut(out)
@@ -281,16 +281,23 @@ func TestChat(t *testing.T) {
 			wantErrOut: conversationLine,
 		},
 		{
-			name: "a follow-up's early finish from the last turn does not end this one",
+			// As the sidecar does: the fresh stream's finish carries the last
+			// turn's id, and once this turn has begun, a resume from that id is
+			// answered with a finish past the turn's start.
+			name: "a follow-up's early finish from the last turn does not end this one or cut its reply",
 			srv: &chatTestServer{
-				streams:   []string{chatConnected() + chatFinish("7"), chatChunk("8", "start", "") + chatChunk("9", "delta", "Hello") + chatFinish("10")},
-				histories: []chatHistory{chatHistoryOf(true, "assistant", "Earlier reply", "user", "Say hello")},
+				streams: []string{chatConnected() + chatFinish("7"), chatConnected() + chatFinish("9"), chatChunk("10", "delta", "lo") + chatFinish("11")},
+				histories: []chatHistory{
+					chatHistoryOf(true, "assistant", "Earlier reply", "user", "Say hello"),
+					chatHistoryOf(true, "assistant", "Earlier reply", "user", "Say hello"),
+					chatHistoryOf(false, "user", "Say hello", "assistant", "Hello"),
+				},
 			},
 			run:          chatRun{conversation: chatTestConversation},
-			wantCalls:    []string{"stream", "send", "history", "stream"},
+			wantCalls:    []string{"stream", "send", "history", "history", "history"},
 			wantOut:      "Hello\n",
 			wantErrOut:   conversationLine,
-			wantEventIDs: []string{"", "7"},
+			wantEventIDs: []string{""},
 		},
 		{
 			name: "a finish before any chunk of a turn that is over prints the reply from history",
@@ -302,17 +309,6 @@ func TestChat(t *testing.T) {
 			wantCalls:  []string{"stream", "send", "history"},
 			wantOut:    "Hello from history\n",
 			wantErrOut: conversationLine,
-		},
-		{
-			name: "a stream that keeps ending before the reply arrives gives up",
-			srv: &chatTestServer{
-				streams:   []string{chatFinish("7")},
-				histories: []chatHistory{chatHistoryOf(true, "user", "Say hello")},
-			},
-			run:        chatRun{conversation: chatTestConversation},
-			wantCalls:  []string{"stream", "send", "history", "stream", "history", "stream", "history"},
-			wantErrOut: conversationLine,
-			wantErr:    errChatReplyNotArriving(),
 		},
 		{
 			name:       "a reply that ends in a newline gets no second one",
