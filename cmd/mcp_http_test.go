@@ -150,3 +150,40 @@ func TestEnvTokenAccountToken(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvTokenAccountList(t *testing.T) {
+	var accounts []map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/me", r.URL.Path)
+		_ = json.NewEncoder(w).Encode(map[string]any{"accounts": accounts})
+	}))
+	defer srv.Close()
+	accountServerURLOverride = srv.URL
+	t.Cleanup(func() { accountServerURLOverride = "" })
+
+	tests := []struct {
+		name        string
+		accounts    []map[string]string
+		wantNames   []string
+		wantCurrent string
+	}{
+		{name: "the only account is current", accounts: []map[string]string{{"name": "acme"}}, wantNames: []string{"acme"}, wantCurrent: "acme"},
+		{name: "several and none current", accounts: []map[string]string{{"name": "acme"}, {"name": "beta"}}, wantNames: []string{"acme", "beta"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			accounts = tt.accounts
+			envTokenAccount = ""
+			t.Cleanup(func() { envTokenAccount = "" })
+			t.Setenv(envvar.Account, "")
+			got, current, err := envTokenAccountList("tok")
+			require.NoError(t, err)
+			names := make([]string, 0, len(got))
+			for _, a := range got {
+				names = append(names, a.Name)
+			}
+			assert.Equal(t, tt.wantNames, names)
+			assert.Equal(t, tt.wantCurrent, current)
+		})
+	}
+}

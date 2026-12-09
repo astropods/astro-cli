@@ -83,14 +83,7 @@ func init() {
 }
 
 func runAccountList(cmd *cobra.Command, args []string) error {
-	storage := accountNewStorage()
-
-	accounts, err := accountsForSelection(cmd.Context(), storage)
-	if err != nil {
-		return err
-	}
-
-	currentAccount, err := storage.GetCurrentAccount()
+	accounts, currentAccount, err := accountsToList(cmd.Context())
 	if err != nil {
 		return err
 	}
@@ -214,6 +207,39 @@ func refreshAccountsIfMissing(ctx context.Context, storage *auth.Storage, name s
 }
 
 // Unlike refreshAccountsIfMissing, always refreshes, falling back to the cache on failure.
+// accountsToList returns the accounts `account list` shows, and the current one.
+// An env-only token has no stored login, so its accounts come from GET
+// /api/v1/me and the current one is the account its commands run against.
+func accountsToList(ctx context.Context) ([]auth.StoredAccount, string, error) {
+	if token, ok := envOnlyToken(); ok {
+		return envTokenAccountList(token)
+	}
+	storage := accountNewStorage()
+	accounts, err := accountsForSelection(ctx, storage)
+	if err != nil {
+		return nil, "", err
+	}
+	current, err := storage.GetCurrentAccount()
+	if err != nil {
+		return nil, "", err
+	}
+	return accounts, current, nil
+}
+
+// envTokenAccountList lists an env-only token's accounts from GET /api/v1/me.
+// No account is current when envTokenAccountToken cannot pick one.
+func envTokenAccountList(token string) ([]auth.StoredAccount, string, error) {
+	accounts, err := fetchUserAccounts(accountBaseURL(), token)
+	if err != nil {
+		return nil, "", errEnvTokenAccountLookup(err)
+	}
+	current := ""
+	if at, err := envTokenAccountToken(token); err == nil {
+		current = at.Account
+	}
+	return accounts, current, nil
+}
+
 func accountsForSelection(ctx context.Context, storage *auth.Storage) ([]auth.StoredAccount, error) {
 	profile, err := storage.GetCurrentProfile()
 	if err != nil {
