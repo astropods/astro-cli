@@ -215,7 +215,7 @@ func errMachineAccountMismatch(requested, bound string) error {
 }
 
 func msgMachineCommandUnsupported() string {
-	return fmt.Sprintf("Only '%s push' and '%s deploy -f' run with %s set. Run other commands as yourself after '%s login'.", buildinfo.BinaryName, buildinfo.BinaryName, envvar.ClientID, buildinfo.BinaryName)
+	return fmt.Sprintf("This command acts for a person, so an app can't run it. Unset %s and run it as yourself after '%s login'.", envvar.ClientID, buildinfo.BinaryName)
 }
 
 func errNeedsPerson(command string) error {
