@@ -125,6 +125,25 @@ a secret reference, so a saved API key reaches the deployment as its value.
 To use an account secret for a key, also pass `--var KEY=@SECRET_NAME`. For
 the same key, `--var` wins over `--vars-file`, which wins over `--from-local`.
 
+### `chat` — Send one message to an agent
+
+Send one prompt and print the reply. The command needs no terminal, so a
+script or a coding agent can run it.
+
+```bash
+ast chat "What changed today?"                       # the local agent of this directory
+ast chat --name my-agent "What changed today?"       # a deployed agent, as you
+ast chat --conversation <id> "And yesterday?"        # a follow-up in the same conversation
+```
+
+With no `--name`, `--id` or `--env`, the message goes to the agent that
+`ast project start` runs for the current directory, with no sign-in. If no
+agent runs there, the command fails and sends nothing. It never falls back to
+a deployed agent.
+
+Only the reply goes to stdout. The conversation ID goes to stderr. A failed
+turn prints its reason on stderr and exits non-zero.
+
 ### `push` — Build, package, and register with Astropods
 
 `ast push` builds your project (if needed), packages the agent and spec, pushes images to a registry, and **adds the agent to the Astropods registry**. A build is run automatically unless you pass `--no-build`.

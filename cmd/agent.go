@@ -109,7 +109,6 @@ func init() {
 	agentCmd.AddCommand(agentRestartCmd)
 	agentCmd.AddCommand(agentLogsCmd)
 	agentCmd.AddCommand(agentTriggerCmd)
-	agentCmd.AddCommand(agentChatCmd)
 
 	agentListCmd.Flags().Bool("json", false, "Print raw JSON output")
 	agentGetCmd.Flags().Bool("json", false, "Print raw JSON output")
