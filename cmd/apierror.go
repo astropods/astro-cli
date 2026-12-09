@@ -15,6 +15,10 @@ const billingSuspendedCode = "BILLING_SUSPENDED"
 
 const authorizationDeniedCode = "AUTHORIZATION_DENIED"
 
+// agentNotRunningCode marks the 404 the chat proxies send for a deployment
+// that is not active, so it has no sidecar to forward to.
+const agentNotRunningCode = "AGENT_NOT_RUNNING"
+
 // resourceUnavailableCode marks a 404 whose error is the server's concealment
 // sentence: the resource is missing, or the caller can't see it.
 const resourceUnavailableCode = "RESOURCE_UNAVAILABLE"

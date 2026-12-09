@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -110,6 +109,7 @@ func init() {
 	agentCmd.AddCommand(agentRestartCmd)
 	agentCmd.AddCommand(agentLogsCmd)
 	agentCmd.AddCommand(agentTriggerCmd)
+	agentCmd.AddCommand(agentChatCmd)
 
 	agentListCmd.Flags().Bool("json", false, "Print raw JSON output")
 	agentGetCmd.Flags().Bool("json", false, "Print raw JSON output")
@@ -726,28 +726,15 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				return err
 			}
-			scanner := bufio.NewScanner(body)
-			scanner.Buffer(make([]byte, 1<<20), 1<<20)
-			namedEvent := false
-			for scanner.Scan() {
-				line := scanner.Text()
-				if line == "" {
-					namedEvent = false
-					continue
-				}
-				// Track named events (ready/status/heartbeat/error); their data lines carry
-				// control payloads, not log entries.
-				if strings.HasPrefix(line, "event: ") {
-					namedEvent = true
-					continue
-				}
-				data, ok := strings.CutPrefix(line, "data: ")
-				if !ok || namedEvent {
-					continue
+			err = readSSE(body, func(ev sseEvent) error {
+				// Named events (ready/status/heartbeat/error) carry control
+				// payloads, not log entries.
+				if ev.Event != "" {
+					return nil
 				}
 				var e logEntry
-				if json.Unmarshal([]byte(data), &e) != nil {
-					continue
+				if json.Unmarshal([]byte(ev.Data), &e) != nil {
+					return nil
 				}
 				ts, level, msg := e.parts()
 				if ts != "" {
@@ -755,9 +742,10 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 				} else {
 					fmt.Fprintf(w, "%s %s\n", level, msg) //nolint:errcheck,gosec
 				}
-			}
+				return nil
+			})
 			body.Close() //nolint:errcheck,gosec
-			if err := scanner.Err(); err != nil {
+			if err != nil {
 				return err
 			}
 			select {

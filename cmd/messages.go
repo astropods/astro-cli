@@ -140,6 +140,58 @@ func errAgentDeploymentNotFound(target string) error {
 	return fmt.Errorf("no deployment found for %q", target)
 }
 
+func errAgentChatPromptRequired() error {
+	return fmt.Errorf("required: a prompt, for example %s agent chat --name my-agent \"What changed today?\"", buildinfo.BinaryName)
+}
+
+func errAgentChatOnePrompt(count int) error {
+	return fmt.Errorf("got %d arguments, expected one prompt: quote it so the shell passes it as one argument", count)
+}
+
+func errAgentChatNoConversation(target string) error {
+	return fmt.Errorf("%q did not return a conversation ID, so the message was not sent", target)
+}
+
+func errAgentChatNotRunning(target string) error {
+	return fmt.Errorf("%q is not running, so it cannot answer: see its status with %s agent get --name %q", target, buildinfo.BinaryName, target)
+}
+
+func errAgentChatRefused(target string) error {
+	return fmt.Errorf("you do not have access to chat with %q: its web chat access does not include you", target)
+}
+
+func errAgentChatConnecting(target string) error {
+	return fmt.Errorf("%q is still connecting: try again in a moment", target)
+}
+
+func errAgentChatConversationFull() error {
+	return errors.New("this conversation is full: leave out --conversation to start a new one")
+}
+
+func errAgentChatConversationNotFound(id string) error {
+	return fmt.Errorf("no conversation %q of yours found on this agent: leave out --conversation to start a new one", id)
+}
+
+func errAgentChatTurnFailed(message string) error {
+	if message == "" {
+		return errors.New("the agent reported an error")
+	}
+	return fmt.Errorf("the agent reported an error: %s", message)
+}
+
+func errAgentChatNeedsWebChat() error {
+	return errors.New("the agent asked for input that only web chat can show: answer it there, in the conversation named on stderr")
+}
+
+func errAgentChatSilent(window time.Duration) error {
+	return fmt.Errorf("the connection to the agent went silent for %s before its reply finished: try again", window)
+}
+
+// msgAgentChatConversation names the conversation a chat used, for a follow-up.
+func msgAgentChatConversation(id string) string {
+	return fmt.Sprintf("Conversation %s. Send a follow-up with --conversation %s", id, id)
+}
+
 func errDeployNameConflict(displayName string) error {
 	return fmt.Errorf(
 		"deployment name %q is already in use — choose a different name:\n  %s deploy <blueprint> --name <new-name>",

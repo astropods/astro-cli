@@ -70,6 +70,7 @@ var mcpPolicies = map[string]mcpPolicy{
 	"whoami":                {class: mcpRead},
 
 	"agent access set":          {class: mcpWrite},
+	"agent chat":                {class: mcpWrite, timeout: mcpLongTimeout},
 	"agent pause":               {class: mcpWrite},
 	"agent redeploy":            {class: mcpWrite, timeout: mcpLongTimeout},
 	"agent restart":             {class: mcpWrite},

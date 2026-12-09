@@ -124,11 +124,7 @@ func apiCallWithHeaders(ctx context.Context, method, reqURL string, body any, to
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	for k, vs := range headers {
-		for _, v := range vs {
-			req.Header.Add(k, v)
-		}
-	}
+	addHeaders(req, headers)
 
 	resp, err := http.DefaultClient.Do(req) //nolint:gosec
 	if err != nil {
@@ -228,7 +224,7 @@ func apiCallForAccount(ctx context.Context, method, reqURL string, body any, acc
 // apiStream makes an authenticated GET request and returns the response body for streaming.
 // The caller must close the returned ReadCloser. Returns (statusCode, body, error).
 func apiStream(ctx context.Context, reqURL string, token string, verbose bool) (int, io.ReadCloser, error) {
-	status, resp, err := apiStreamResponse(ctx, reqURL, token, verbose)
+	status, resp, err := apiStreamResponse(ctx, reqURL, token, nil, verbose)
 	if err != nil {
 		return status, nil, err
 	}
@@ -242,7 +238,7 @@ func apiStreamForAccount(ctx context.Context, reqURL, account string, verbose bo
 	if err != nil {
 		return -1, nil, err
 	}
-	status, resp, err := apiStreamResponse(ctx, reqURL, token, verbose)
+	status, resp, err := apiStreamResponse(ctx, reqURL, token, nil, verbose)
 	if status != http.StatusUnauthorized {
 		return status, resp, err
 	}
@@ -250,12 +246,13 @@ func apiStreamForAccount(ctx context.Context, reqURL, account string, verbose bo
 	if refreshErr != nil {
 		return status, resp, err
 	}
-	return apiStreamResponse(ctx, reqURL, token, verbose)
+	return apiStreamResponse(ctx, reqURL, token, nil, verbose)
 }
 
 // apiStreamResponse is apiStream returning the whole response, for callers that
-// read its headers. The caller must close resp.Body.
-func apiStreamResponse(ctx context.Context, reqURL string, token string, verbose bool) (int, *http.Response, error) {
+// read its headers, plus caller-supplied request headers such as Last-Event-ID.
+// The caller must close resp.Body.
+func apiStreamResponse(ctx context.Context, reqURL string, token string, headers http.Header, verbose bool) (int, *http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -269,6 +266,7 @@ func apiStreamResponse(ctx context.Context, reqURL string, token string, verbose
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	addHeaders(req, headers)
 	resp, err := http.DefaultClient.Do(req) //nolint:gosec
 	if err != nil {
 		return -1, nil, fmt.Errorf("request failed: %w", err)
@@ -282,6 +280,15 @@ func apiStreamResponse(ctx context.Context, reqURL string, token string, verbose
 		return resp.StatusCode, nil, newAPIError(resp.StatusCode, body)
 	}
 	return resp.StatusCode, resp, nil
+}
+
+// addHeaders adds each caller-supplied header to req, keeping any already set.
+func addHeaders(req *http.Request, headers http.Header) {
+	for k, vs := range headers {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
 }
 
 // indentJSON pretty-prints a JSON blob with a caller-supplied line prefix;
