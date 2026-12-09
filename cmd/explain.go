@@ -11,7 +11,7 @@ import (
 
 // runExplain expects an already-resolved spec path and working directory; the caller is responsible for resolution.
 func runExplain(specPath, workingDir string) error {
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return fmt.Errorf("failed to parse spec: %w", err)
 	}

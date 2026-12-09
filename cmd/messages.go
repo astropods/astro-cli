@@ -41,6 +41,10 @@ func msgDirtyPushWarning() string {
 	return "Pushing with uncommitted blueprint changes; this build may not be reproducible."
 }
 
+func msgSpecWarning(warning string) string {
+	return fmt.Sprintf("  %s⚠%s %s", colorYellow, colorReset, warning)
+}
+
 func msgIncompleteGitProvenanceWarning() string {
 	return "Git provenance could not be fully verified; some files used by this blueprint may not be represented by the recorded commit."
 }

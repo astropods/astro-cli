@@ -26,7 +26,7 @@ import (
 func runBuild(ctx context.Context, specPath, agentName, tag string, platforms []string, noCache, verbose, quiet bool) error {
 	workingDir := filepath.Dir(specPath)
 
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return fmt.Errorf("failed to parse spec: %w", err)
 	}

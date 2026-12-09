@@ -153,7 +153,7 @@ func (p *PushPipeline) step(fn func() error) *PushPipeline {
 // ParseSpec loads, validates, and unmarshals the spec file.
 func (p *PushPipeline) ParseSpec() *PushPipeline {
 	return p.step(func() error {
-		astroSpec, err := spec.ParseSpec(p.cfg.SpecPath)
+		astroSpec, err := parseSpec(p.cfg.SpecPath)
 		if err != nil {
 			return fmt.Errorf("failed to parse spec: %w", err)
 		}
