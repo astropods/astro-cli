@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/astropods/astro-cli/internal/buildinfo"
 	"github.com/astropods/astro-cli/internal/chatui"
 	spec "github.com/astropods/astro-spec"
 	"github.com/spf13/cobra"
@@ -52,7 +53,7 @@ var chatCmd = &cobra.Command{
 	Long: `Send one message to an agent and print its reply.
 
 With no target flag, the message goes to the local agent of the current
-directory, which ` + "`project start`" + ` runs. It needs no sign-in.
+directory, which ` + "`" + buildinfo.BinaryName + " project start`" + ` runs. It needs no sign-in.
 
 With --name, --id or --env, the message goes to that deployed agent's web chat
 as you, the signed-in person, so it reaches only agents whose web chat lets
@@ -107,10 +108,13 @@ func runChat(cmd *cobra.Command, args []string) error {
 // local agent of the current directory. It never falls back from one to the
 // other.
 func resolveChatTarget(cmd *cobra.Command) (chatTarget, error) {
-	for _, flag := range []string{"name", "id", "env", "blueprint"} {
+	for _, flag := range agentTargetFlags {
 		if flagString(cmd, flag) != "" {
 			return resolveDeployedChatTarget(cmd)
 		}
+	}
+	if flagString(cmd, "blueprint") != "" {
+		return chatTarget{}, errChatBlueprintNeedsEnv()
 	}
 	return resolveLocalChatTarget(cmd)
 }
@@ -140,11 +144,13 @@ func resolveLocalChatTarget(cmd *cobra.Command) (chatTarget, error) {
 	if err != nil {
 		return chatTarget{}, err
 	}
-	addr := findChatUIs(chatWorkerPorts())[astroSpec.Name]
+	// Send to the loopback address the health check reached, not to
+	// localhost, which can resolve to another process on ::1.
+	addr := findChatUIAddrs(chatWorkerPorts())[astroSpec.Name]
 	if addr == "" {
 		return chatTarget{}, errChatNoLocalWorker(astroSpec.Name)
 	}
-	return chatTarget{baseURL: addr, deploymentID: chatui.LocalDeploymentID, label: astroSpec.Name, verbose: verbose}, nil
+	return chatTarget{baseURL: "http://" + addr, deploymentID: chatui.LocalDeploymentID, label: astroSpec.Name, verbose: verbose}, nil
 }
 
 // runChatTurn sends prompt to target and prints the reply. It creates a
@@ -273,6 +279,12 @@ func (t *chatTurn) follow(ctx context.Context, body io.ReadCloser) error {
 		}
 		if t.ended {
 			return t.err
+		}
+		// A stream that dropped before any event with an id has no cursor to
+		// resume from, and a stream reopened without one would miss what was
+		// sent in the gap.
+		if t.lastID == "" {
+			return t.replyFromHistory(ctx)
 		}
 		next, err := t.reconnect(ctx)
 		if err != nil {

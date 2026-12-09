@@ -355,6 +355,17 @@ func TestChat(t *testing.T) {
 			wantEventIDs: []string{"", "2"},
 		},
 		{
+			name: "a stream dropped before any event id takes the reply from history, not a cursorless reopen",
+			srv: &chatTestServer{
+				streams:   []string{chatConnected(), chatChunk("2", "delta", "lo") + chatFinish("3")},
+				histories: []chatHistory{chatHistoryOf(true, "user", "Say hello"), chatHistoryOf(false, "user", "Say hello", "assistant", "Hello")},
+			},
+			wantCalls:    []string{"create", "stream", "send", "history", "history"},
+			wantOut:      "Hello\n",
+			wantErrOut:   conversationLine,
+			wantEventIDs: []string{""},
+		},
+		{
 			name:       "an event over the reader's limit fails and names it, with no reconnect",
 			srv:        &chatTestServer{streams: []string{chatChunk("1", "delta", strings.Repeat("x", 1<<20))}},
 			wantCalls:  []string{"create", "stream", "send"},
@@ -443,6 +454,17 @@ func TestChat(t *testing.T) {
 			}
 		})
 	}
+}
+
+// --blueprint only narrows --env, so on its own it picks no agent, local or
+// deployed, and the command fails before any request.
+func TestChatBlueprintWithoutEnvFails(t *testing.T) {
+	setupAgentTest(t, http.NotFoundHandler())
+	require.NoError(t, chatCmd.Flags().Set("blueprint", "my-agent"))
+	t.Cleanup(func() { _ = chatCmd.Flags().Set("blueprint", "") })
+
+	_, err := resolveChatTarget(chatCmd)
+	assert.Equal(t, errChatBlueprintNeedsEnv(), err)
 }
 
 // A turn with no target flag goes only to a local worker: with none to find,

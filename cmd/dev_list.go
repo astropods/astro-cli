@@ -122,6 +122,16 @@ func chatUIPorts() []int {
 // findChatUIs maps agent name to chat URL by asking each chat UI worker which agent
 // it serves, so the address is never stale. A worker from an older CLI reports none.
 func findChatUIs(ports []int) map[string]string {
+	found := map[string]string{}
+	for agent, addr := range findChatUIAddrs(ports) {
+		found[agent] = chatURLForAddr(addr)
+	}
+	return found
+}
+
+// findChatUIAddrs maps agent name to the loopback address its chat UI worker
+// answered its health check on.
+func findChatUIAddrs(ports []int) map[string]string {
 	// Any local process can listen in the range, so a redirect is not followed off loopback.
 	c := &http.Client{
 		Timeout:       300 * time.Millisecond,
@@ -136,7 +146,7 @@ func findChatUIs(ports []int) map[string]string {
 		}
 		_ = conn.Close()
 		if agent := chatUIAgent(c, "http://"+addr+chatui.HealthPath); agent != "" {
-			found[agent] = chatURLForAddr(addr)
+			found[agent] = addr
 		}
 	}
 	return found

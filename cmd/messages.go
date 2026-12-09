@@ -149,7 +149,11 @@ func errChatOnePrompt(count int) error {
 }
 
 func errChatNoLocalSpec() error {
-	return fmt.Errorf("no astropods.yml here, so there is no local agent to chat with: start one with %s project start, or name a deployed agent with --name, --id or --env", buildinfo.BinaryName)
+	return fmt.Errorf("no astropods.yml here, so there is no local agent to chat with: run this in the directory that holds your agent's astropods.yml while %s project start runs it, or name a deployed agent with --name, --id or --env", buildinfo.BinaryName)
+}
+
+func errChatBlueprintNeedsEnv() error {
+	return errors.New("--blueprint picks an agent only with --env: add --env, or name a deployed agent with --name or --id")
 }
 
 func errChatNoLocalWorker(agent string) error {
