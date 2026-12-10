@@ -476,11 +476,18 @@ func envTokenModeActive() bool {
 	return envTokenResolved && envTokenAccount != ""
 }
 
-// A /me failure other than 401 leaves a person's token on today's path.
+// A /me failure other than 401 leaves a person's token on today's path. An
+// agent's token fails instead, so it never falls back to the saved profile.
 func resolveEnvTokenAccount(ctx context.Context, token string) (string, error) {
 	me, status, err := fetchMe(ctx, accountBaseURL(), token)
 	if status == http.StatusUnauthorized {
 		return "", errEnvTokenExpired(err)
+	}
+	if err == nil && !me.Delegated && auth.LooksLikeAgentToken(token) {
+		err = errors.New("the server did not recognize the agent token")
+	}
+	if err != nil && auth.LooksLikeAgentToken(token) {
+		return "", errEnvTokenAccountLookup(err)
 	}
 	if err != nil || !me.Delegated {
 		return "", nil

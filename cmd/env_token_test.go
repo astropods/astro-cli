@@ -44,7 +44,7 @@ var (
 
 // envTokenServer answers GET /api/v1/me with me (or meStatus when it isn't
 // 200) and hands every other request to next. It fails the test on any
-// request that carries a token other than testEnvToken.
+// request that carries a token other than the env token.
 type envTokenServer struct {
 	*httptest.Server
 	meCalls atomic.Int32
@@ -54,7 +54,7 @@ func newEnvTokenServer(t *testing.T, meStatus int, me any, next http.HandlerFunc
 	t.Helper()
 	s := &envTokenServer{}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "Bearer "+testEnvToken, r.Header.Get("Authorization"), "%s %s", r.Method, r.URL.Path)
+		assert.Equal(t, "Bearer "+auth.GetEnvAccessToken(), r.Header.Get("Authorization"), "%s %s", r.Method, r.URL.Path)
 		if r.URL.Path == "/api/v1/me" {
 			s.meCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
@@ -357,4 +357,30 @@ func TestRunBlueprintPushInEnvTokenModeUsesTheMeAccountAsPersonal(t *testing.T) 
 
 	require.NoError(t, err, "an existing blueprint in the agent's own account needs no --yes: %s", out.String())
 	assert.Equal(t, int32(1), registered.Load())
+}
+
+func TestAnAgentTokenNeverFallsBackToTheSavedProfile(t *testing.T) {
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"agent_reg_01","sub_profile":"ai_agent"}`))
+	agentJWT := "eyJhbGciOiJSUzI1NiJ9." + payload + ".sig"
+	cases := []struct {
+		name     string
+		meStatus int
+		me       any
+		wantErr  error
+	}{
+		{name: "/me fails", meStatus: http.StatusBadGateway, me: map[string]string{"error": "upstream"}, wantErr: errEnvTokenAccountLookup(newAPIError(http.StatusBadGateway, []byte(`{"error":"upstream"}`)))},
+		{name: "/me answers as a person", meStatus: http.StatusOK, me: personMe, wantErr: errEnvTokenAccountLookup(errors.New("the server did not recognize the agent token"))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newEnvTokenServer(t, tc.meStatus, tc.me, nil)
+			useEnvToken(t, srv)
+			auth.SetEnvAccessTokenOverride(agentJWT)
+			writeAccountTestCredentials(t, accountTestCreds("alice"))
+
+			_, err := getCurrentAccountToken(t.Context())
+
+			require.EqualError(t, err, tc.wantErr.Error())
+		})
+	}
 }
