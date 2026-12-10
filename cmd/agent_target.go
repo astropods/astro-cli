@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -72,6 +73,10 @@ func resolveAgentTarget(cmd *cobra.Command, at AccountToken, verbose bool) (*age
 
 func fetchAgentDeploymentSummary(ctx context.Context, id string, at AccountToken, verbose bool) (*agentDeployment, error) {
 	full, err := getAgentDeploymentFull(ctx, id, at, verbose)
+	var apiErr *apiError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
+		return nil, err
+	}
 	if err != nil {
 		return nil, errAgentDeploymentNotFoundForID(id)
 	}
@@ -129,7 +134,11 @@ func findDeploymentByTarget(cmd *cobra.Command, target string, at AccountToken, 
 	return nil, errAgentTargetAmbiguous(target, matches)
 }
 
-const accountDeploymentsPageSize = 100
+const (
+	accountDeploymentsPageSize = 100
+	// The server refuses an offset above this.
+	accountDeploymentsMaxOffset = 10000
+)
 
 type accountDeploymentsPage struct {
 	Deployments []agentDeployment `json:"deployments"`
@@ -139,7 +148,7 @@ type accountDeploymentsPage struct {
 // scanAccountDeploymentPages reads GET /accounts/:account/deployments a page
 // at a time until visit returns a deployment or the pages run out.
 func scanAccountDeploymentPages(ctx context.Context, at AccountToken, verbose bool, visit func([]agentDeployment) *agentDeployment) (*agentDeployment, error) {
-	for offset := 0; ; offset += accountDeploymentsPageSize {
+	for offset := 0; offset <= accountDeploymentsMaxOffset; {
 		query := url.Values{"limit": {strconv.Itoa(accountDeploymentsPageSize)}, "offset": {strconv.Itoa(offset)}}
 		u := apiPath(agentBaseURL(), at.Account, "accounts", "deployments") + "?" + query.Encode()
 		var page accountDeploymentsPage
@@ -152,7 +161,9 @@ func scanAccountDeploymentPages(ctx context.Context, at AccountToken, verbose bo
 		if !page.HasMore || len(page.Deployments) == 0 {
 			return nil, nil
 		}
+		offset += len(page.Deployments)
 	}
+	return nil, nil
 }
 
 func agentTargetMatch(d *agentDeployment) string {
