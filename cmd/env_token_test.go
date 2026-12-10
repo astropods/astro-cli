@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/moby/moby/api/types/registry"
+	dockerclient "github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +27,8 @@ import (
 )
 
 const testEnvToken = "env-agent-token"
+
+var testAgentJWT = "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"agent_reg_01","sub_profile":"ai_agent"}`)) + ".sig"
 
 var (
 	agentMe = map[string]any{
@@ -122,6 +127,7 @@ func TestGetCurrentAccountTokenInEnvTokenMode(t *testing.T) {
 	noAccounts := map[string]any{"agent": map[string]any{"id": "agent_reg_01"}, "accounts": []any{}}
 	cases := []struct {
 		name        string
+		token       string
 		meStatus    int
 		me          any
 		profile     string
@@ -135,7 +141,8 @@ func TestGetCurrentAccountTokenInEnvTokenMode(t *testing.T) {
 		{name: "ASTRO_ACCOUNT naming the token's account is accepted", me: agentMe, accountEnv: "SIMON", wantAccount: "simon"},
 		{name: "ASTRO_ACCOUNT naming another account is refused", me: agentMe, accountEnv: "acme-corp", wantErr: errEnvTokenAccountMismatch("acme-corp", "simon")},
 		{name: "an agent with no account is refused", me: noAccounts, profile: "alice", wantErr: errEnvTokenAccountLookup(errors.New("expected one account, got 0"))},
-		{name: "an expired token says to renew it", meStatus: http.StatusUnauthorized, me: map[string]string{"error": "token expired"}, wantErr: errEnvTokenExpired(newAPIError(http.StatusUnauthorized, []byte(`{"error":"token expired"}`)))},
+		{name: "an agent's expired token says to renew it", token: testAgentJWT, meStatus: http.StatusUnauthorized, me: map[string]string{"error": "token expired"}, wantErr: errEnvTokenExpired(newAPIError(http.StatusUnauthorized, []byte(`{"error":"token expired"}`)))},
+		{name: "a person's expired token keeps the profile's account", meStatus: http.StatusUnauthorized, me: map[string]string{"error": "token expired"}, profile: "alice", wantAccount: "alice"},
 		{name: "a person's own token keeps the profile's account", me: personMe, profile: "alice", wantAccount: "alice"},
 		{name: "a person's own token with no profile is not signed in", me: personMe, wantErr: errAccountNotLoggedIn()},
 	}
@@ -147,6 +154,9 @@ func TestGetCurrentAccountTokenInEnvTokenMode(t *testing.T) {
 			}
 			srv := newEnvTokenServer(t, status, tc.me, nil)
 			useEnvToken(t, srv)
+			if tc.token != "" {
+				auth.SetEnvAccessTokenOverride(tc.token)
+			}
 			if tc.profile != "" {
 				writeAccountTestCredentials(t, accountTestCreds(tc.profile))
 			}
@@ -160,7 +170,7 @@ func TestGetCurrentAccountTokenInEnvTokenMode(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantAccount, at.Account)
-			assert.Equal(t, testEnvToken, at.Token)
+			assert.Equal(t, auth.GetEnvAccessToken(), at.Token)
 		})
 	}
 }
@@ -360,8 +370,6 @@ func TestRunBlueprintPushInEnvTokenModeUsesTheMeAccountAsPersonal(t *testing.T) 
 }
 
 func TestAnAgentTokenNeverFallsBackToTheSavedProfile(t *testing.T) {
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"agent_reg_01","sub_profile":"ai_agent"}`))
-	agentJWT := "eyJhbGciOiJSUzI1NiJ9." + payload + ".sig"
 	cases := []struct {
 		name     string
 		meStatus int
@@ -375,12 +383,187 @@ func TestAnAgentTokenNeverFallsBackToTheSavedProfile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newEnvTokenServer(t, tc.meStatus, tc.me, nil)
 			useEnvToken(t, srv)
-			auth.SetEnvAccessTokenOverride(agentJWT)
+			auth.SetEnvAccessTokenOverride(testAgentJWT)
 			writeAccountTestCredentials(t, accountTestCreds("alice"))
 
 			_, err := getCurrentAccountToken(t.Context())
 
 			require.EqualError(t, err, tc.wantErr.Error())
+		})
+	}
+}
+
+func TestFetchAgentDeploymentSummaryErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		me      any
+		profile string
+		status  int
+		wantErr error
+	}{
+		{name: "env-token mode says the token expired on a 401", me: agentMe, status: http.StatusUnauthorized, wantErr: errEnvTokenExpired(newAPIError(http.StatusUnauthorized, expiredBody()))},
+		{name: "a person's 401 keeps the server's error", me: personMe, profile: "alice", status: http.StatusUnauthorized, wantErr: newAPIError(http.StatusUnauthorized, expiredBody())},
+		{name: "a 404 is not found", me: agentMe, status: http.StatusNotFound, wantErr: errAgentDeploymentNotFoundForID("dep-1")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newEnvTokenServer(t, http.StatusOK, tc.me, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/v1/deployments/dep-1", r.URL.Path)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write(expiredBody())
+			})
+			useEnvToken(t, srv)
+			if tc.profile != "" {
+				writeAccountTestCredentials(t, accountTestCreds(tc.profile))
+			}
+			at, err := getCurrentAccountToken(t.Context())
+			require.NoError(t, err)
+
+			_, err = fetchAgentDeploymentSummary(t.Context(), "dep-1", at, false)
+
+			require.EqualError(t, err, tc.wantErr.Error())
+		})
+	}
+}
+
+func TestTelemetryUserID(t *testing.T) {
+	cases := []struct {
+		name    string
+		token   string
+		me      any
+		resolve bool
+		want    string
+	}{
+		{name: "env-token mode is not attributed to the profile", me: appMe, resolve: true, want: ""},
+		{name: "an agent token is not attributed to the profile before resolving", token: testAgentJWT, me: agentMe, want: ""},
+		{name: "a person's own token uses the profile", me: personMe, resolve: true, want: "u1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newEnvTokenServer(t, http.StatusOK, tc.me, nil)
+			useEnvToken(t, srv)
+			if tc.token != "" {
+				auth.SetEnvAccessTokenOverride(tc.token)
+			}
+			writeAccountTestCredentials(t, accountTestCreds("alice"))
+			if tc.resolve {
+				_, err := getCurrentAccountToken(t.Context())
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, tc.want, telemetryUserID())
+		})
+	}
+}
+
+// fakeDockerPush answers an image push with one stream event carrying pushErr.
+func fakeDockerPush(t *testing.T, pushErr string) *dockerclient.Client {
+	t.Helper()
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !assert.True(t, strings.HasSuffix(r.URL.Path, "/push"), r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": pushErr})
+	}))
+	t.Cleanup(daemon.Close)
+	cli, err := dockerclient.New(dockerclient.WithHost("tcp://"+daemon.Listener.Addr().String()), dockerclient.WithAPIVersion("1.47"))
+	require.NoError(t, err)
+	return cli
+}
+
+func TestDockerPushWithRetryOnUnauthorized(t *testing.T) {
+	const refused = "unauthorized: authentication required"
+	const denied = "denied: Access denied"
+	cases := []struct {
+		name    string
+		me      any
+		profile string
+		pushErr string
+		wantErr error
+	}{
+		{name: "env-token mode says the token expired", me: agentMe, pushErr: refused, wantErr: errEnvTokenExpired(errors.New(refused))},
+		{name: "env-token mode keeps a denial", me: agentMe, pushErr: denied, wantErr: errors.New(denied)},
+		{name: "a person's own token keeps the daemon's error", me: personMe, profile: "alice", pushErr: refused, wantErr: errors.New(refused)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newEnvTokenServer(t, http.StatusOK, tc.me, nil)
+			useEnvToken(t, srv)
+			if tc.profile != "" {
+				writeAccountTestCredentials(t, accountTestCreds(tc.profile))
+			}
+			_, err := getCurrentAccountToken(t.Context())
+			require.NoError(t, err)
+
+			_, err = dockerPushWithRetry(t.Context(), fakeDockerPush(t, tc.pushErr), "registry.example.com/simon/bot:latest", "", "pushing")
+
+			require.EqualError(t, err, tc.wantErr.Error())
+		})
+	}
+}
+
+func TestScanAccountDeploymentPagesAdvancesByWhatTheServerReturned(t *testing.T) {
+	full := make([]agentDeployment, accountDeploymentsPageSize)
+	cases := []struct {
+		name        string
+		page        func(offset int) accountDeploymentsPage
+		wantOffsets []int
+	}{
+		{
+			name: "a short page advances by its length",
+			page: func(offset int) accountDeploymentsPage {
+				return accountDeploymentsPage{Deployments: make([]agentDeployment, 3), HasMore: offset < 6}
+			},
+			wantOffsets: []int{0, 3, 6},
+		},
+		{
+			name: "an empty page stops even when has_more is set",
+			page: func(offset int) accountDeploymentsPage {
+				if offset > 0 {
+					return accountDeploymentsPage{HasMore: true}
+				}
+				return accountDeploymentsPage{Deployments: full, HasMore: true}
+			},
+			wantOffsets: []int{0, 100},
+		},
+		{
+			name: "paging stops at the server's offset cap",
+			page: func(int) accountDeploymentsPage {
+				return accountDeploymentsPage{Deployments: full, HasMore: true}
+			},
+			wantOffsets: func() []int {
+				var offsets []int
+				for o := 0; o <= accountDeploymentsMaxOffset; o += accountDeploymentsPageSize {
+					offsets = append(offsets, o)
+				}
+				return offsets
+			}(),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var offsets []int
+			srv := newEnvTokenServer(t, http.StatusOK, agentMe, func(w http.ResponseWriter, r *http.Request) {
+				offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
+				require.NoError(t, err)
+				mu.Lock()
+				offsets = append(offsets, offset)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(tc.page(offset))
+			})
+			useEnvToken(t, srv)
+			at, err := getCurrentAccountToken(t.Context())
+			require.NoError(t, err)
+
+			dep, err := scanAccountDeploymentPages(t.Context(), at, false, func([]agentDeployment) *agentDeployment { return nil })
+
+			require.NoError(t, err)
+			assert.Nil(t, dep)
+			assert.Equal(t, tc.wantOffsets, offsets)
 		})
 	}
 }
