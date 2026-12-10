@@ -294,7 +294,10 @@ func runBlueprintPush(cmd *cobra.Command, args []string) error {
 	message, _ := cmd.Flags().GetString("message")
 
 	personalAccount := ""
-	if !auth.UsesMachineCredentials() {
+	switch {
+	case envTokenModeActive():
+		personalAccount = at.Account
+	case !auth.UsesMachineCredentials():
 		personalAccount, err = accountNewStorage().GetPersonalAccount()
 		if err != nil {
 			return err

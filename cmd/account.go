@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -278,6 +279,9 @@ type AccountToken struct {
 }
 
 func getCurrentAccountToken(ctx context.Context) (AccountToken, error) {
+	if account, err := envTokenModeAccount(ctx); err != nil || account != "" {
+		return envTokenAccountToken(account, err)
+	}
 	if auth.UsesMachineCredentials() {
 		return machineAccountToken(ctx)
 	}
@@ -313,6 +317,11 @@ func accountOrgID(accounts []auth.StoredAccount, account string) string {
 func accountToken(ctx context.Context, account string, force bool) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if account, err := envTokenModeAccount(ctx); err != nil {
+		return "", err
+	} else if account != "" {
+		return auth.GetEnvAccessToken(), nil
 	}
 	if auth.UsesMachineCredentials() {
 		return machineToken(ctx, force)
@@ -433,4 +442,78 @@ func machineToken(ctx context.Context, force bool) (string, error) {
 		return "", errMachineAuthFailed(err)
 	}
 	return token, nil
+}
+
+var (
+	envTokenMu       sync.Mutex
+	envTokenResolved bool
+	envTokenAccount  string
+	envTokenErr      error
+)
+
+// envTokenModeAccount returns the one account an agent or app token in
+// ASTRO_ACCESS_TOKEN is bound to, or "" when the variable is unset or holds a
+// person's token.
+func envTokenModeAccount(ctx context.Context) (string, error) {
+	token := auth.GetEnvAccessToken()
+	if token == "" {
+		return "", nil
+	}
+	envTokenMu.Lock()
+	defer envTokenMu.Unlock()
+	if !envTokenResolved {
+		envTokenAccount, envTokenErr = resolveEnvTokenAccount(ctx, token)
+		envTokenResolved = true
+	}
+	return envTokenAccount, envTokenErr
+}
+
+// envTokenModeActive reports whether an earlier envTokenModeAccount found an
+// agent or app token. It never calls the server.
+func envTokenModeActive() bool {
+	envTokenMu.Lock()
+	defer envTokenMu.Unlock()
+	return envTokenResolved && envTokenAccount != ""
+}
+
+// A /me failure other than 401 leaves a person's token on today's path.
+func resolveEnvTokenAccount(ctx context.Context, token string) (string, error) {
+	me, status, err := fetchMe(ctx, accountBaseURL(), token)
+	if status == http.StatusUnauthorized {
+		return "", errEnvTokenExpired(err)
+	}
+	if err != nil || !me.Delegated {
+		return "", nil
+	}
+	if len(me.Accounts) != 1 {
+		return "", errEnvTokenAccountLookup(fmt.Errorf("expected one account, got %d", len(me.Accounts)))
+	}
+	return me.Accounts[0].Name, nil
+}
+
+func envTokenAccountToken(account string, err error) (AccountToken, error) {
+	if err != nil {
+		return AccountToken{}, err
+	}
+	if override := strings.TrimSpace(os.Getenv(envvar.Account)); override != "" && !strings.EqualFold(override, account) {
+		return AccountToken{}, errEnvTokenAccountMismatch(override, account)
+	}
+	token := auth.GetEnvAccessToken()
+	expiresAt, _ := auth.ParseJWTExpiry(token)
+	return AccountToken{Account: account, Token: token, ExpiresAt: expiresAt}, nil
+}
+
+// apiResponseError is the error for a non-2xx response. In env-token mode a
+// 401 means the token expired, since the CLI can't renew it.
+func apiResponseError(status int, body []byte) error {
+	apiErr := newAPIError(status, body)
+	if status == http.StatusUnauthorized && envTokenModeActive() {
+		return errEnvTokenExpired(apiErr)
+	}
+	return apiErr
+}
+
+func isEnvTokenExpired(err error) bool {
+	var apiErr *apiError
+	return envTokenModeActive() && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized
 }
