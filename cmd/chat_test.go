@@ -347,12 +347,52 @@ func TestChat(t *testing.T) {
 			wantErr:    errChatNeedsWebChat(),
 		},
 		{
-			name:         "a stream dropped before finish reconnects from the last event id",
-			srv:          &chatTestServer{streams: []string{chatChunk("1", "delta", "Hel") + chatChunk("2", "delta", "lo"), chatChunk("3", "delta", " there") + chatFinish("4")}},
-			wantCalls:    []string{"create", "stream", "send", "stream"},
+			name: "a stream dropped before finish reconnects from the last event id, then checks its finish against history",
+			srv: &chatTestServer{
+				streams:   []string{chatChunk("1", "delta", "Hel") + chatChunk("2", "delta", "lo"), chatChunk("3", "delta", " there") + chatFinish("4")},
+				histories: []chatHistory{chatHistoryOf(false, "user", "Say hello", "assistant", "Hello there")},
+			},
+			wantCalls:    []string{"create", "stream", "send", "stream", "history"},
 			wantOut:      "Hello there\n",
 			wantErrOut:   conversationLine,
 			wantEventIDs: []string{"", "2"},
+		},
+		{
+			// As the sidecar does when it can't replay a resume cursor: one finish
+			// that means "reload from history".
+			name: "a finish on a reopened stream prints the rest of the reply from history",
+			srv: &chatTestServer{
+				streams:   []string{chatConnected() + chatChunk("1", "delta", "Hel") + chatChunk("2", "delta", "lo"), chatConnected() + chatFinish("900")},
+				histories: []chatHistory{chatHistoryOf(false, "user", "Say hello", "assistant", "Hello there, this is the whole reply")},
+			},
+			wantCalls:    []string{"create", "stream", "send", "stream", "history"},
+			wantOut:      "Hello there, this is the whole reply\n",
+			wantErrOut:   conversationLine,
+			wantEventIDs: []string{"", "2"},
+		},
+		{
+			name: "a reply in history that does not start with the printed text prints whole on a fresh line",
+			srv: &chatTestServer{
+				streams:   []string{chatChunk("1", "delta", "draft"), chatFinish("900")},
+				histories: []chatHistory{chatHistoryOf(false, "user", "Say hello", "assistant", "final")},
+			},
+			wantCalls:    []string{"create", "stream", "send", "stream", "history"},
+			wantOut:      "draft\nfinal\n",
+			wantErrOut:   conversationLine,
+			wantEventIDs: []string{"", "1"},
+		},
+		{
+			// The sidecar stores a turn that failed before any text as an empty
+			// assistant message (FinalizeTerminal).
+			name: "a turn history shows ending with an empty reply fails",
+			srv: &chatTestServer{
+				streams:   []string{chatConnected() + chatFinish("7")},
+				histories: []chatHistory{chatHistoryOf(true, "user", "Say hello"), chatHistoryOf(false, "user", "Say hello", "assistant", "")},
+			},
+			run:        chatRun{conversation: chatTestConversation},
+			wantCalls:  []string{"stream", "send", "history", "history"},
+			wantErrOut: conversationLine,
+			wantErr:    errChatTurnNoReply(),
 		},
 		{
 			name: "a stream dropped before any event id takes the reply from history, not a cursorless reopen",

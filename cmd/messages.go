@@ -195,6 +195,10 @@ func errChatTurnFailed(message string) error {
 	return fmt.Errorf("the agent reported an error: %s", message)
 }
 
+func errChatTurnNoReply() error {
+	return errors.New("the agent ended the turn with no reply, which usually means it failed: see the conversation in web chat, named on stderr")
+}
+
 func errChatNeedsWebChat() error {
 	return errors.New("the agent asked for input that only web chat can show: answer it there, in the conversation named on stderr")
 }

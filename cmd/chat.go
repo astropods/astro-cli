@@ -247,8 +247,10 @@ type chatTurn struct {
 	w         io.Writer
 	lineStart bool // nothing printed yet, or the last byte printed was a newline
 	lastID    string
-	begun     bool // a chunk of this turn arrived
-	finished  bool // a finish arrived; follow decides whether it ends the turn
+	reply     string // text printed since the reply last began again
+	begun     bool   // a chunk of this turn arrived
+	resumed   bool   // the stream was reopened from a cursor
+	finished  bool   // a finish the stream can't vouch for; follow checks history
 	ended     bool
 	err       error
 	onEvent   func()
@@ -267,6 +269,10 @@ type chatTurn struct {
 // its first event, the sidecar answers that cursor with one more finish, past
 // the turn's start. So the command leaves the stream and takes the whole
 // reply from the conversation once the turn is over.
+//
+// A finish on a reopened stream may not end the turn either. The sidecar
+// answers a cursor it can't replay with one finish that means "reload from
+// history", so the command checks the conversation and prints what it lacks.
 func (t *chatTurn) follow(ctx context.Context, body io.ReadCloser) error {
 	for {
 		err := readSSE(body, t.handle)
@@ -295,9 +301,12 @@ func (t *chatTurn) follow(ctx context.Context, body io.ReadCloser) error {
 }
 
 // replyFromHistory reads the conversation until its turn is over, then
-// prints the reply it holds. Each read that finds the turn in flight counts as
-// an event, so the silence timer ends the wait only when the server stops
-// answering.
+// prints the part of the reply not yet printed. Each read that finds the turn
+// in flight counts as an event, so the silence timer ends the wait only when
+// the server stops answering.
+//
+// The sidecar stores a turn that failed before any text as an empty assistant
+// message, so a turn that ends with no reply fails.
 func (t *chatTurn) replyFromHistory(ctx context.Context) error {
 	for {
 		h, err := t.history()
@@ -308,9 +317,11 @@ func (t *chatTurn) replyFromHistory(ctx context.Context) error {
 			return err
 		}
 		if !h.AssistantStreaming {
-			if n := len(h.Messages); n > 0 && h.Messages[n-1].Role == "assistant" {
-				t.print(h.Messages[n-1].Content)
+			n := len(h.Messages)
+			if n == 0 || h.Messages[n-1].Role != "assistant" || h.Messages[n-1].Content == "" {
+				return errChatTurnNoReply()
 			}
+			t.printRest(h.Messages[n-1].Content)
 			return nil
 		}
 		t.onEvent()
@@ -334,6 +345,7 @@ func (t *chatTurn) reconnect(ctx context.Context) (io.ReadCloser, error) {
 		}
 		next, err := t.reopen(t.lastID)
 		if err == nil {
+			t.resumed = true
 			return next, nil
 		}
 		if ctx.Err() != nil {
@@ -365,10 +377,11 @@ func (t *chatTurn) handle(ev sseEvent) error {
 		// taken back, so the new text starts on a fresh line.
 		if chunk.ChunkType == "start" || chunk.ChunkType == "replace" {
 			t.endLine()
+			t.reply = ""
 		}
 		t.print(chunk.Content)
 	case "finish":
-		if !t.begun {
+		if !t.begun || t.resumed {
 			t.finished = true
 			return errChatTurnEnded
 		}
@@ -400,7 +413,20 @@ func (t *chatTurn) print(s string) {
 		t.end(err)
 		return
 	}
+	t.reply += s
 	t.lineStart = strings.HasSuffix(s, "\n")
+}
+
+// printRest prints the part of the whole reply not yet printed. When the
+// printed text is not its start, the reply begins again on a fresh line, as a
+// replace does.
+func (t *chatTurn) printRest(whole string) {
+	if rest, ok := strings.CutPrefix(whole, t.reply); ok {
+		t.print(rest)
+		return
+	}
+	t.endLine()
+	t.print(whole)
 }
 
 // endLine ends printed text with a newline, so the shell prompt or the next
