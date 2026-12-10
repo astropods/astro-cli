@@ -74,7 +74,7 @@ func TestAgentGetSurfacesRuntimeState(t *testing.T) {
 			"id":     "dep-abc-123",
 			"status": "failed",
 			"workloads": []any{map[string]any{
-				"name": "my-agent-agent", "component": "agent", "pod_name": "my-agent-agent-abc-xyz",
+				"name": "my-agent-agent", "component": "agent",
 			}},
 		},
 	}
@@ -162,7 +162,7 @@ func TestAgentLogsWarnsWhenContainerRestarts(t *testing.T) {
 		"deployment": map[string]any{
 			"id": "dep-abc-123",
 			"workloads": []any{map[string]any{
-				"name": "my-agent-agent", "component": "agent", "pod_name": "my-agent-agent-abc-xyz",
+				"name": "my-agent-agent", "component": "agent",
 				"containers": []any{map[string]any{"name": "app"}, map[string]any{"name": "messaging"}},
 			}},
 		},

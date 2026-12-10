@@ -220,6 +220,18 @@ func msgChatConversation(id string) string {
 	return fmt.Sprintf("Conversation %s. Send a follow-up with --conversation %s", id, id)
 }
 
+func errAgentUnknownRestartComponent(component string) error {
+	return fmt.Errorf("unknown component %q — must be: agent", component)
+}
+
+func errAgentNoComponent(component, label string) error {
+	return fmt.Errorf("no %q component found for %s — use 'agent get --name %s' to see available components", component, label, label)
+}
+
+func errAgentNoRunningPod(component, label string) error {
+	return fmt.Errorf("the %q component of %s has no running pod to restart — use 'agent get --name %s' to check its status", component, label, label)
+}
+
 func errDeployNameConflict(displayName string) error {
 	return fmt.Errorf(
 		"deployment name %q is already in use — choose a different name:\n  %s deploy <blueprint> --name <new-name>",
@@ -940,14 +952,6 @@ func errBillingSetNoChange() error {
 
 func msgSpendControlsSaved() string {
 	return "Spend controls saved"
-}
-
-func errUnknownUsageMetric(metric string) error {
-	return fmt.Errorf("--metric %q is not a metered quantity; use compute or gateway", metric)
-}
-
-func msgUsageControlsSaved(metric string) string {
-	return fmt.Sprintf("Usage controls saved for %s", metric)
 }
 
 func msgWorkloadIssueLine(workload, component, phase, message string) string {

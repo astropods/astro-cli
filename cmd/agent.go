@@ -157,7 +157,6 @@ type workloadDetail struct {
 	Name       string            `json:"name"`
 	Kind       string            `json:"kind"`
 	Component  string            `json:"component"`
-	PodName    string            `json:"pod_name"`
 	Schedule   string            `json:"schedule"`
 	Containers []containerStatus `json:"containers"`
 }
@@ -636,23 +635,33 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 	w := cmd.OutOrStdout()
 
 	if component != "agent" {
-		return fmt.Errorf("unknown component %q — must be: agent", component)
+		return errAgentUnknownRestartComponent(component)
 	}
 
 	detail, err := getDeploymentDetail(cmd, dep.ID, at, verbose)
 	if err != nil {
 		return fmt.Errorf("fetching deployment detail: %w", err)
 	}
-	podName := ""
+	// The record has no pod names; the runtime endpoint reports them by workload name.
+	workloadName := ""
 	for _, wl := range detail.Workloads {
 		if wl.Component == component {
-			podName = wl.PodName
+			workloadName = wl.Name
 			break
 		}
 	}
-	if podName == "" {
-		return fmt.Errorf("no pod found for component %q — use 'agent get --name %s' to see available components", component, label)
+	if workloadName == "" {
+		return errAgentNoComponent(component, label)
 	}
+	runtime, err := getDeploymentRuntime(cmd.Context(), dep.ID, at, verbose)
+	if err != nil {
+		return fmt.Errorf("fetching deployment runtime: %w", err)
+	}
+	wl := runtime.workload(workloadName)
+	if wl == nil || wl.PodName == "" {
+		return errAgentNoRunningPod(component, label)
+	}
+	podName := wl.PodName
 
 	fmt.Fprintf(w, "%s→%s Restarting %s%s%s component of %s%s%s\n", colorCyan, colorReset, colorBold, component, colorReset, colorBold, label, colorReset) //nolint:errcheck,gosec
 	u := fmt.Sprintf("%s/api/v1/deployments/%s/pods/%s/restart", agentBaseURL(), url.PathEscape(dep.ID), url.PathEscape(podName))
