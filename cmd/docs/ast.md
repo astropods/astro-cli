@@ -141,8 +141,10 @@ With no `--name`, `--id` or `--env`, the message goes to the agent that
 agent runs there, the command fails and sends nothing. It never falls back to
 a deployed agent.
 
-Only the reply goes to stdout. The conversation ID goes to stderr. A failed
-turn prints its reason on stderr and exits non-zero.
+Only the reply goes to stdout. On a terminal it streams. Otherwise it prints
+once the turn ends, without text the agent replaced. The conversation ID goes
+to stderr. A failed turn prints its reason on stderr and exits non-zero. A turn
+that sends no reply text for 15 minutes fails, as it does in web chat.
 
 ### `push` — Build, package, and register with Astropods
 

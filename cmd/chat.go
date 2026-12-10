@@ -39,6 +39,10 @@ var chatWorkerPorts = chatUIPorts
 // waits for a turn whose stream it could not follow.
 var chatHistoryPoll = time.Second
 
+// chatContentStall is web chat's cap on a turn with no reply text, well above
+// the sidecar's 5-minute idle reap.
+var chatContentStall = 15 * time.Minute
+
 // messageLimitReachedCode is the sidecar's error token for a conversation at
 // its message cap. It arrives in the body's error field, not its code.
 const messageLimitReachedCode = "message_limit_reached"
@@ -59,8 +63,10 @@ With --name, --id or --env, the message goes to that deployed agent's web chat
 as you, the signed-in person, so it reaches only agents whose web chat lets
 you in.
 
-The reply streams to stdout, and the command exits when the agent ends its
-turn. It needs no terminal, so scripts and coding agents can run it.
+On a terminal, the reply streams to stdout. Otherwise it prints once the agent
+ends its turn, so stdout holds only the final reply, without text the agent
+replaced. The command needs no terminal, so scripts and coding agents can run
+it.
 
 The conversation ID goes to stderr. To send a follow-up in the same
 conversation, pass it with --conversation.
@@ -185,6 +191,12 @@ func runChatTurn(cmd *cobra.Command, target chatTarget, followUp, prompt string)
 		cancel()
 	})
 	defer silence.Stop()
+	var stalled atomic.Bool
+	stall := time.AfterFunc(chatContentStall, func() {
+		stalled.Store(true)
+		cancel()
+	})
+	defer stall.Stop()
 
 	// Open the stream before the send: a stream opened with no cursor gets only
 	// live events, so a reply that starts before it opens would be lost.
@@ -201,8 +213,10 @@ func runChatTurn(cmd *cobra.Command, target chatTarget, followUp, prompt string)
 
 	turn := &chatTurn{
 		w:         cmd.OutOrStdout(),
+		hold:      !stdoutIsTerminal(),
 		lineStart: true,
 		onEvent:   func() { silence.Reset(chatSilence) },
+		onContent: func() { stall.Reset(chatContentStall) },
 		reopen: func(lastID string) (io.ReadCloser, error) {
 			headers := http.Header{}
 			if lastID != "" {
@@ -224,8 +238,11 @@ func runChatTurn(cmd *cobra.Command, target chatTarget, followUp, prompt string)
 		},
 	}
 	err = turn.follow(ctx, body)
-	turn.endLine()
+	turn.flush()
 	fmt.Fprintln(cmd.ErrOrStderr(), msgChatConversation(conversationID)) //nolint:errcheck,gosec
+	if err != nil && stalled.Load() {
+		return errChatStalled(chatContentStall)
+	}
 	if err != nil && silent.Load() {
 		return errChatSilent(chatSilence)
 	}
@@ -245,15 +262,17 @@ type chatHistory struct {
 // chatTurn prints one turn's reply as its stream delivers it.
 type chatTurn struct {
 	w         io.Writer
+	hold      bool // stdout is not a terminal: print the reply once the turn ends
 	lineStart bool // nothing printed yet, or the last byte printed was a newline
 	lastID    string
-	reply     string // text printed since the reply last began again
+	reply     string // the reply since it last began again, printed or held
 	begun     bool   // a chunk of this turn arrived
 	resumed   bool   // the stream was reopened from a cursor
 	finished  bool   // a finish the stream can't vouch for; follow checks history
 	ended     bool
 	err       error
 	onEvent   func()
+	onContent func()
 	reopen    func(lastID string) (io.ReadCloser, error)
 	history   func() (chatHistory, error)
 }
@@ -308,6 +327,7 @@ func (t *chatTurn) follow(ctx context.Context, body io.ReadCloser) error {
 // The sidecar stores a turn that failed before any text as an empty assistant
 // message, so a turn that ends with no reply fails.
 func (t *chatTurn) replyFromHistory(ctx context.Context) error {
+	stored := ""
 	for {
 		h, err := t.history()
 		if err != nil {
@@ -323,6 +343,10 @@ func (t *chatTurn) replyFromHistory(ctx context.Context) error {
 			}
 			t.printRest(h.Messages[n-1].Content)
 			return nil
+		}
+		if n := len(h.Messages); n > 0 && h.Messages[n-1].Role == "assistant" && h.Messages[n-1].Content != stored {
+			stored = h.Messages[n-1].Content
+			t.onContent()
 		}
 		t.onEvent()
 		select {
@@ -373,11 +397,11 @@ func (t *chatTurn) handle(ev sseEvent) error {
 			return nil
 		}
 		t.begun = true
-		// A start or a replace begins the reply again. Printed text can't be
-		// taken back, so the new text starts on a fresh line.
+		if chunk.Content != "" {
+			t.onContent()
+		}
 		if chunk.ChunkType == "start" || chunk.ChunkType == "replace" {
-			t.endLine()
-			t.reply = ""
+			t.restart()
 		}
 		t.print(chunk.Content)
 	case "finish":
@@ -409,24 +433,41 @@ func (t *chatTurn) print(s string) {
 	if s == "" || t.ended {
 		return
 	}
+	t.reply += s
+	if t.hold {
+		return
+	}
 	if _, err := io.WriteString(t.w, s); err != nil {
 		t.end(err)
 		return
 	}
-	t.reply += s
 	t.lineStart = strings.HasSuffix(s, "\n")
 }
 
-// printRest prints the part of the whole reply not yet printed. When the
-// printed text is not its start, the reply begins again on a fresh line, as a
-// replace does.
+// The sidecar's reply is the text after the last start or replace. Printed
+// text can't be taken back, so a terminal gets a fresh line instead.
+func (t *chatTurn) restart() {
+	if !t.hold {
+		t.endLine()
+	}
+	t.reply = ""
+}
+
 func (t *chatTurn) printRest(whole string) {
 	if rest, ok := strings.CutPrefix(whole, t.reply); ok {
 		t.print(rest)
 		return
 	}
-	t.endLine()
+	t.restart()
 	t.print(whole)
+}
+
+func (t *chatTurn) flush() {
+	if t.hold && t.reply != "" {
+		io.WriteString(t.w, t.reply) //nolint:errcheck,gosec
+		t.lineStart = strings.HasSuffix(t.reply, "\n")
+	}
+	t.endLine()
 }
 
 // endLine ends printed text with a newline, so the shell prompt or the next

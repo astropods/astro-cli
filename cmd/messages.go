@@ -207,6 +207,10 @@ func errChatSilent(window time.Duration) error {
 	return fmt.Errorf("the connection to the agent went silent for %s before its reply finished: try again", window)
 }
 
+func errChatStalled(window time.Duration) error {
+	return fmt.Errorf("the agent sent no reply text for %s, so the command stopped waiting: see the conversation in web chat, named on stderr", window)
+}
+
 func errChatEventTooLarge() error {
 	return errors.New("the agent's stream sent an event over 1 MiB, which this command cannot read: see the reply in web chat, in the conversation named on stderr")
 }

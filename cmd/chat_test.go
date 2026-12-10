@@ -62,8 +62,9 @@ type chatTestServer struct {
 	sendBody     string
 	// streams is what each successive stream connection writes before it
 	// closes. The last entry repeats; holdLast keeps the last one open.
-	streams  []string
-	holdLast bool
+	streams   []string
+	holdLast  bool
+	heartbeat time.Duration // interval of heartbeats on a held stream
 	// histories is what each successive read of the conversation returns.
 	// The last entry repeats.
 	histories []chatHistory
@@ -123,7 +124,7 @@ func (s *chatTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.(http.Flusher).Flush()
 		}
 		if last && s.holdLast {
-			<-r.Context().Done()
+			s.holdOpen(w, r)
 		}
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, conv+"/") && strings.HasSuffix(r.URL.Path, "/messages"):
 		s.record(r, "send")
@@ -147,6 +148,24 @@ func (s *chatTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonHandler(http.StatusOK, h)(w, r)
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+func (s *chatTestServer) holdOpen(w http.ResponseWriter, r *http.Request) {
+	if s.heartbeat == 0 {
+		<-r.Context().Done()
+		return
+	}
+	tick := time.NewTicker(s.heartbeat)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-tick.C:
+			fmt.Fprint(w, chatSSE("", "heartbeat", map[string]any{"type": "heartbeat"}))
+			w.(http.Flusher).Flush()
+		}
 	}
 }
 
@@ -209,6 +228,9 @@ func useChatWorkerPorts(t *testing.T, ports ...int) {
 type chatRun struct {
 	local        bool
 	conversation string
+	terminal     bool          // stdout is a terminal
+	stall        time.Duration // zero keeps 15 minutes
+	poll         time.Duration // zero polls with no pause
 }
 
 func runChatTest(t *testing.T, srv *chatTestServer, run chatRun, prompt string) (string, string, error) {
@@ -227,9 +249,15 @@ func runChatTest(t *testing.T, srv *chatTestServer, run chatRun, prompt string) 
 		require.NoError(t, chatCmd.Flags().Set("conversation", run.conversation))
 		t.Cleanup(func() { _ = chatCmd.Flags().Set("conversation", "") })
 	}
-	silence, delay, poll := chatSilence, chatReconnectDelay, chatHistoryPoll
-	chatSilence, chatReconnectDelay, chatHistoryPoll = 2*time.Second, 0, 0
-	t.Cleanup(func() { chatSilence, chatReconnectDelay, chatHistoryPoll = silence, delay, poll })
+	silence, delay, poll, stall, terminal := chatSilence, chatReconnectDelay, chatHistoryPoll, chatContentStall, stdoutIsTerminal
+	chatSilence, chatReconnectDelay, chatHistoryPoll = 2*time.Second, 0, run.poll
+	if run.stall != 0 {
+		chatContentStall = run.stall
+	}
+	stdoutIsTerminal = func() bool { return run.terminal }
+	t.Cleanup(func() {
+		chatSilence, chatReconnectDelay, chatHistoryPoll, chatContentStall, stdoutIsTerminal = silence, delay, poll, stall, terminal
+	})
 
 	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 	chatCmd.SetOut(out)
@@ -318,17 +346,33 @@ func TestChat(t *testing.T) {
 			wantErrOut: conversationLine,
 		},
 		{
-			name:       "a start after printed text starts a fresh line",
+			name:       "on a terminal, a start after printed text starts a fresh line",
 			srv:        &chatTestServer{streams: []string{chatChunk("1", "delta", "Looking") + chatChunk("2", "start", "Found it") + chatFinish("3")}},
+			run:        chatRun{terminal: true},
 			wantCalls:  []string{"create", "stream", "send"},
 			wantOut:    "Looking\nFound it\n",
 			wantErrOut: conversationLine,
 		},
 		{
-			name:       "a replace after printed text starts a fresh line",
+			name:       "off a terminal, a start drops the text before it",
+			srv:        &chatTestServer{streams: []string{chatChunk("1", "delta", "Looking") + chatChunk("2", "start", "Found it") + chatFinish("3")}},
+			wantCalls:  []string{"create", "stream", "send"},
+			wantOut:    "Found it\n",
+			wantErrOut: conversationLine,
+		},
+		{
+			name:       "on a terminal, a replace after printed text starts a fresh line",
 			srv:        &chatTestServer{streams: []string{chatChunk("1", "delta", "draft") + chatChunk("2", "replace", "final") + chatFinish("3")}},
+			run:        chatRun{terminal: true},
 			wantCalls:  []string{"create", "stream", "send"},
 			wantOut:    "draft\nfinal\n",
+			wantErrOut: conversationLine,
+		},
+		{
+			name:       "off a terminal, a replace drops the draft",
+			srv:        &chatTestServer{streams: []string{chatChunk("1", "delta", "draft") + chatChunk("2", "replace", "final") + chatFinish("3")}},
+			wantCalls:  []string{"create", "stream", "send"},
+			wantOut:    "final\n",
 			wantErrOut: conversationLine,
 		},
 		{
@@ -371,13 +415,25 @@ func TestChat(t *testing.T) {
 			wantEventIDs: []string{"", "2"},
 		},
 		{
-			name: "a reply in history that does not start with the printed text prints whole on a fresh line",
+			name: "on a terminal, a reply in history that does not start with the printed text prints whole on a fresh line",
+			srv: &chatTestServer{
+				streams:   []string{chatChunk("1", "delta", "draft"), chatFinish("900")},
+				histories: []chatHistory{chatHistoryOf(false, "user", "Say hello", "assistant", "final")},
+			},
+			run:          chatRun{terminal: true},
+			wantCalls:    []string{"create", "stream", "send", "stream", "history"},
+			wantOut:      "draft\nfinal\n",
+			wantErrOut:   conversationLine,
+			wantEventIDs: []string{"", "1"},
+		},
+		{
+			name: "off a terminal, a reply in history that does not start with the held text replaces it",
 			srv: &chatTestServer{
 				streams:   []string{chatChunk("1", "delta", "draft"), chatFinish("900")},
 				histories: []chatHistory{chatHistoryOf(false, "user", "Say hello", "assistant", "final")},
 			},
 			wantCalls:    []string{"create", "stream", "send", "stream", "history"},
-			wantOut:      "draft\nfinal\n",
+			wantOut:      "final\n",
 			wantErrOut:   conversationLine,
 			wantEventIDs: []string{"", "1"},
 		},
@@ -492,6 +548,62 @@ func TestChat(t *testing.T) {
 					assert.NotEmpty(t, auth, "a deployed turn is sent as the signed-in person")
 				}
 			}
+		})
+	}
+}
+
+// History reads here are timed, so unlike TestChat this asserts no call count.
+func TestChatStallWindowCountsOnlyReplyText(t *testing.T) {
+	const stall = 300 * time.Millisecond
+	growing := []chatHistory{
+		chatHistoryOf(true, "user", "Say hello", "assistant", "O"),
+		chatHistoryOf(true, "user", "Say hello", "assistant", "On"),
+		chatHistoryOf(true, "user", "Say hello", "assistant", "One"),
+		chatHistoryOf(false, "user", "Say hello", "assistant", "One reply"),
+	}
+	cases := []struct {
+		name    string
+		srv     *chatTestServer
+		run     chatRun
+		wantOut string
+		wantErr error
+	}{
+		{
+			name:    "a stream that sends only heartbeats gives up",
+			srv:     &chatTestServer{streams: []string{chatConnected()}, holdLast: true, heartbeat: 50 * time.Millisecond},
+			run:     chatRun{stall: stall},
+			wantErr: errChatStalled(stall),
+		},
+		{
+			name: "a history that shows the turn in flight with no reply text gives up",
+			srv: &chatTestServer{
+				streams:   []string{chatConnected() + chatFinish("7")},
+				histories: []chatHistory{chatHistoryOf(true, "user", "Say hello")},
+			},
+			run:     chatRun{conversation: chatTestConversation, stall: stall, poll: 50 * time.Millisecond},
+			wantErr: errChatStalled(stall),
+		},
+		{
+			name: "a history whose reply keeps growing past the window does not give up",
+			srv: &chatTestServer{
+				streams:   []string{chatConnected() + chatFinish("7")},
+				histories: growing,
+			},
+			run:     chatRun{conversation: chatTestConversation, stall: stall, poll: stall / 2},
+			wantOut: "One reply\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, _, err := runChatTest(t, tc.srv, tc.run, "Say hello")
+
+			if tc.wantErr != nil {
+				require.Error(t, err)
+				assert.EqualError(t, err, tc.wantErr.Error())
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantOut, out)
 		})
 	}
 }
