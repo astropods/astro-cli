@@ -43,7 +43,6 @@ func TestAgentGet(t *testing.T) {
 				map[string]any{
 					"name":      "my-agent-agent",
 					"component": "agent",
-					"pod_name":  "my-agent-agent-abc-xyz",
 					"containers": []any{
 						map[string]any{"name": "app"},
 						map[string]any{"name": "messaging"},
@@ -549,8 +548,8 @@ func TestAgentRestart(t *testing.T) {
 				assert.Contains(t, buf.String(), tc.wantOut)
 				assert.Equal(t, "/api/v1/deployments/dep-abc-123/pods/my-agent-agent-abc-xyz/restart", restartedPath)
 			}
-			if tc.runtimeErr {
-				assert.Empty(t, restartedPath, "no restart should be sent when the runtime lookup fails")
+			if tc.wantErr != nil && tc.actionStatus != http.StatusNotFound {
+				assert.Empty(t, restartedPath, "no restart should be sent when resolution fails")
 			}
 			if tc.useID {
 				assert.False(t, lookupCalled, "lookup should be skipped when --id is provided")
@@ -575,7 +574,7 @@ func TestAgentLogsWorkload(t *testing.T) {
 		"deployment": map[string]any{
 			"id": "dep-abc-123",
 			"workloads": []any{
-				map[string]any{"name": "weather-poet-agent", "component": "agent", "pod_name": "weather-poet-agent-abc-xyz"},
+				map[string]any{"name": "weather-poet-agent", "component": "agent"},
 			},
 		},
 	}
@@ -627,14 +626,14 @@ func TestAgentLogs(t *testing.T) {
 			"id": "dep-abc-123",
 			"workloads": []any{
 				map[string]any{
-					"name": "my-agent-agent", "component": "agent", "pod_name": "my-agent-agent-abc-xyz",
+					"name": "my-agent-agent", "component": "agent",
 					"containers": []any{
 						map[string]any{"name": "app"},
 						map[string]any{"name": "messaging"},
 					},
 				},
-				map[string]any{"name": "my-agent-knowledge-chat-sandbox", "component": "knowledge", "pod_name": "my-agent-knowledge-chat-sandbox-0"},
-				map[string]any{"name": "my-agent-knowledge-vectors", "component": "knowledge", "pod_name": "my-agent-knowledge-vectors-0"},
+				map[string]any{"name": "my-agent-knowledge-chat-sandbox", "component": "knowledge"},
+				map[string]any{"name": "my-agent-knowledge-vectors", "component": "knowledge"},
 			},
 		},
 	}
