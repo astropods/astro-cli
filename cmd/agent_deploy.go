@@ -447,7 +447,7 @@ func runBlueprintDeploy(cmd *cobra.Command, args []string) error {
 }
 
 // runDeployWithRequest handles the template POST → validation → deploy POST flow.
-// Shared by blueprint deploy and agent redeploy; set req.DeploymentID to retarget an existing deployment.
+// Shared by blueprint deploy and agent deployment redeploy; set req.DeploymentID to retarget an existing deployment.
 // displayName is patched into template.target.display_name before the deploy POST when non-empty,
 // and environment's id into template.target.environment_id when non-nil.
 func runDeployWithRequest(cmd *cobra.Command, at AccountToken, verbose bool, publisher, name, displayName string, environment *blueprintEnvironment, req deployTemplateRequest, dryRun bool, checkTemplate func(deployTemplateResponse) error) error {
@@ -617,7 +617,7 @@ func missingBuildErr(account, name, buildID string, own bool) error {
 	}
 }
 
-// agent redeploy --blueprint looks only in the active account, so name --id.
+// agent deployment redeploy --blueprint looks only in the active account, so name --id.
 func environmentOccupiedErr(at AccountToken, env, publisher, name string) error {
 	if publisher != at.Account {
 		return errPublishedEnvironmentOccupied(env)

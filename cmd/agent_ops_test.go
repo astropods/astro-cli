@@ -22,63 +22,6 @@ func TestAgentRename(t *testing.T) {
 	assert.Contains(t, out, msgAgentRenamed("my-agent", "Support bot"))
 }
 
-func TestAgentAutoPause(t *testing.T) {
-	cases := []struct {
-		name     string
-		value    string
-		wantBody map[string]any
-		wantOut  string
-	}{
-		{name: "off marks the agent in use", value: "off", wantBody: map[string]any{"inUse": true}, wantOut: msgAgentAutoPauseSet("my-agent", "off")},
-		{name: "on clears the in-use mark", value: "on", wantBody: map[string]any{"inUse": false}, wantOut: msgAgentAutoPauseSet("my-agent", "on")},
-	}
-	for _, tc := range cases {
-		t.Run("set: "+tc.name, func(t *testing.T) {
-			got := setupAgentOpsServer(t, map[string]opsReply{
-				"PUT " + opsDeployment + "/sizing": {http.StatusOK, tc.wantBody},
-			})
-			out, err := runAgentOp(t, agentAutoPauseSetCmd, map[string]string{"name": "my-agent"}, tc.value)
-			require.NoError(t, err)
-			assert.Equal(t, []opsRequest{{Method: http.MethodPut, Path: opsDeployment + "/sizing", Body: tc.wantBody}}, *got)
-			assert.Contains(t, out, tc.wantOut)
-		})
-	}
-
-	t.Run("set refuses a value other than on or off before any request", func(t *testing.T) {
-		got := setupAgentOpsServer(t, nil)
-		_, err := runAgentOp(t, agentAutoPauseSetCmd, map[string]string{"name": "my-agent"}, "maybe")
-		require.Error(t, err)
-		assert.Equal(t, errAgentAutoPauseValue("maybe").Error(), err.Error())
-		assert.Empty(t, *got)
-	})
-
-	gets := []struct {
-		name    string
-		inUse   bool
-		json    bool
-		wantOut string
-	}{
-		{name: "in use prints off", inUse: true, wantOut: "off\n"},
-		{name: "not in use prints on", inUse: false, wantOut: "on\n"},
-		{name: "json", inUse: true, json: true, wantOut: "{\n  \"auto_pause\": \"off\"\n}\n"},
-	}
-	for _, tc := range gets {
-		t.Run("get: "+tc.name, func(t *testing.T) {
-			got := setupAgentOpsServer(t, map[string]opsReply{
-				"GET " + opsDeployment + "/sizing": {http.StatusOK, map[string]any{"inUse": tc.inUse}},
-			})
-			flags := map[string]string{"name": "my-agent"}
-			if tc.json {
-				flags["json"] = "true"
-			}
-			out, err := runAgentOp(t, agentAutoPauseGetCmd, flags)
-			require.NoError(t, err)
-			assert.Equal(t, []opsRequest{{Method: http.MethodGet, Path: opsDeployment + "/sizing"}}, *got)
-			assert.Equal(t, tc.wantOut, out)
-		})
-	}
-}
-
 func TestAgentCancel(t *testing.T) {
 	cases := []struct {
 		name    string

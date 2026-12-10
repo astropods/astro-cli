@@ -463,3 +463,14 @@ func TestRunAgentRedeployLatestNeedsAPublishedBuild(t *testing.T) {
 	require.EqualError(t, err, errBlueprintNoPublishedBuild("my-bp").Error())
 	assert.Empty(t, captured.Build)
 }
+
+func TestAgentRedeployHiddenAliasKeepsTheEarlierPath(t *testing.T) {
+	found, _, err := rootCmd.Find([]string{"agent", "redeploy"})
+	require.NoError(t, err)
+	assert.Same(t, agentRedeployAliasCmd, found)
+	assert.True(t, found.Hidden, "only agent deployment redeploy shows in help")
+
+	for _, name := range []string{"latest", "build", "adapter", "dry-run", "name", "id", "env"} {
+		assert.NotNil(t, found.Flags().Lookup(name), "the alias takes --%s like agent deployment redeploy", name)
+	}
+}

@@ -988,17 +988,6 @@ func msgAgentRenamed(from, to string) string {
 	return fmt.Sprintf("Renamed %s to %s", from, to)
 }
 
-func msgAgentAutoPauseSet(label, value string) string {
-	if value == "on" {
-		return fmt.Sprintf("Auto-pause is on for %s. It pauses after it sits idle.", label)
-	}
-	return fmt.Sprintf("Auto-pause is off for %s. It keeps running while idle.", label)
-}
-
-func errAgentAutoPauseValue(value string) error {
-	return fmt.Errorf("auto-pause takes on or off, not %q", value)
-}
-
 func msgAgentCanceling(label string) string {
 	return fmt.Sprintf("Canceling the deploy of %s", label)
 }
@@ -1400,7 +1389,7 @@ func errEnvironmentHasAgent(name, blueprint string) error {
 }
 
 func errEnvironmentOccupied(name, blueprint string) error {
-	return fmt.Errorf("environment %q already has an agent; redeploy it instead:\n  %s agent redeploy --blueprint %s --env %s",
+	return fmt.Errorf("environment %q already has an agent; redeploy it instead:\n  %s agent deployment redeploy --blueprint %s --env %s",
 		name, buildinfo.BinaryName, blueprint, name)
 }
 
@@ -1412,7 +1401,7 @@ func errPublishedEnvironmentNotFound(name, ref string, available []string) error
 }
 
 func errPublishedEnvironmentOccupied(name string) error {
-	return fmt.Errorf("environment %q already has an agent; redeploy it instead, with its ID from %s agent list:\n  %s agent redeploy --id <id>",
+	return fmt.Errorf("environment %q already has an agent; redeploy it instead, with its ID from %s agent list:\n  %s agent deployment redeploy --id <id>",
 		name, buildinfo.BinaryName, buildinfo.BinaryName)
 }
 

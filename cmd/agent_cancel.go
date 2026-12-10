@@ -18,7 +18,7 @@ An agent that is not deploying is left as it is.`,
 }
 
 func init() {
-	agentCmd.AddCommand(agentCancelCmd)
+	agentDeploymentCmd.AddCommand(agentCancelCmd)
 	registerAgentTargetFlags(agentCancelCmd)
 }
 

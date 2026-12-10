@@ -147,7 +147,7 @@ func TestMCPToolAnnotationsFollowPolicyClass(t *testing.T) {
 		destructive bool
 	}{
 		{"agent_list", true, false},
-		{"agent_redeploy", false, false},
+		{"agent_deployment_redeploy", false, false},
 		{"agent_delete", false, true},
 	}
 	for _, tt := range tests {
@@ -160,7 +160,7 @@ func TestMCPToolAnnotationsFollowPolicyClass(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"secrets_create", "secrets_update", "login", "account_switch", "knowledge_credentials"} {
+	for _, name := range []string{"secrets_create", "secrets_update", "login", "account_switch", "knowledge_credentials", "agent_redeploy"} {
 		_, ok := byName[name]
 		assert.False(t, ok, "%s must not be served", name)
 	}
