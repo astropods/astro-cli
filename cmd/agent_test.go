@@ -485,6 +485,7 @@ func TestAgentRestart(t *testing.T) {
 		component    string
 		useID        bool
 		runtime      map[string]any
+		runtimeErr   bool
 		noAgent      bool
 		actionStatus int
 		wantErr      error
@@ -496,6 +497,7 @@ func TestAgentRestart(t *testing.T) {
 		{name: "not found", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusNotFound, wantErr: errAgentRestartNotFound("agent", "my-agent")},
 		{name: "no agent workload returns error", component: "agent", runtime: runtimeWithPod, noAgent: true, actionStatus: http.StatusOK, wantErr: errAgentNoComponent("agent", "my-agent")},
 		{name: "workload without a pod returns error", component: "agent", runtime: runtimeWithoutPod, actionStatus: http.StatusOK, wantErr: errAgentNoRunningPod("agent", "my-agent")},
+		{name: "failed runtime request returns error", component: "agent", runtimeErr: true, actionStatus: http.StatusOK, wantErr: fmt.Errorf(`fetching deployment runtime: server returned status 500: {"error":"runtime unavailable"}`)},
 	}
 
 	for _, tc := range cases {
@@ -505,7 +507,11 @@ func TestAgentRestart(t *testing.T) {
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
 					if strings.HasSuffix(r.URL.Path, "/deployments/dep-abc-123/runtime") {
-						jsonHandler(http.StatusOK, tc.runtime)(w, r)
+						if tc.runtimeErr {
+							jsonHandler(http.StatusInternalServerError, map[string]any{"error": "runtime unavailable"})(w, r)
+						} else {
+							jsonHandler(http.StatusOK, tc.runtime)(w, r)
+						}
 					} else if strings.Contains(r.URL.Path, "/deployments/dep-abc-123") {
 						if tc.noAgent {
 							jsonHandler(http.StatusOK, map[string]any{"deployment": map[string]any{"id": "dep-abc-123"}})(w, r)
@@ -542,6 +548,9 @@ func TestAgentRestart(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(t, buf.String(), tc.wantOut)
 				assert.Equal(t, "/api/v1/deployments/dep-abc-123/pods/my-agent-agent-abc-xyz/restart", restartedPath)
+			}
+			if tc.runtimeErr {
+				assert.Empty(t, restartedPath, "no restart should be sent when the runtime lookup fails")
 			}
 			if tc.useID {
 				assert.False(t, lookupCalled, "lookup should be skipped when --id is provided")
