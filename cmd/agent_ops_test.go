@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -110,6 +111,49 @@ func TestAgentAlerts(t *testing.T) {
 			for _, want := range tc.wantOut {
 				assert.Contains(t, out, want)
 			}
+		})
+	}
+}
+
+func TestAgentOpsRequireATarget(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  *cobra.Command
+	}{
+		{"rename", agentRenameCmd},
+		{"deployment cancel", agentCancelCmd},
+		{"events", agentEventsCmd},
+		{"alerts", agentAlertsCmd},
+		{"connections list", agentConnectionsListCmd},
+		{"connections allow", agentConnectionsAllowCmd},
+		{"connections revoke", agentConnectionsRevokeCmd},
+		{"sandbox delete", sandboxDeleteCmd},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateAgentOp(t, tc.cmd, nil)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "at least one of the flags in the group [name id env] is required")
+		})
+	}
+}
+
+func TestAgentAlertsRefusesAWindowOutOfRange(t *testing.T) {
+	cases := []struct {
+		window string
+		want   string
+	}{
+		{"0s", "0s"},
+		{"-1d", "-24h"},
+		{"31d", "31d"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.window, func(t *testing.T) {
+			got := setupAgentOpsServer(t, nil)
+			_, err := runAgentOp(t, agentAlertsCmd, map[string]string{"name": "my-agent", "window": tc.window})
+			require.Error(t, err)
+			assert.Equal(t, errAgentAlertsWindowOutOfRange(tc.want).Error(), err.Error())
+			assert.Empty(t, *got)
 		})
 	}
 }

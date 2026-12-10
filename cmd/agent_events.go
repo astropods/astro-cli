@@ -26,7 +26,11 @@ var agentAlertsCmd = &cobra.Command{
 	RunE:  runAgentAlerts,
 }
 
-const agentAlertsDefaultWindow = 7 * 24 * time.Hour
+const (
+	agentAlertsDefaultWindow = 7 * 24 * time.Hour
+	// agentAlertsMaxWindow is the longest window the alert history endpoint accepts.
+	agentAlertsMaxWindow = 30 * 24 * time.Hour
+)
 
 func init() {
 	agentCmd.AddCommand(agentEventsCmd)
@@ -114,6 +118,10 @@ func runAgentEvents(cmd *cobra.Command, _ []string) error {
 }
 
 func runAgentAlerts(cmd *cobra.Command, _ []string) error {
+	window, _ := cmd.Flags().GetDuration("window")
+	if window <= 0 || window > agentAlertsMaxWindow {
+		return errAgentAlertsWindowOutOfRange(formatLogWindow(window))
+	}
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {
 		return err
@@ -123,7 +131,6 @@ func runAgentAlerts(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	label := deploymentLabel(dep)
-	window, _ := cmd.Flags().GetDuration("window")
 
 	q := url.Values{}
 	q.Set("window", window.String())

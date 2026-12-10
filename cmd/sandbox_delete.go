@@ -19,15 +19,12 @@ and operate access to the agent. It asks first, unless --confirm repeats the san
 }
 
 func init() {
-	addAgentTargetFlags(sandboxDeleteCmd)
+	registerAgentTargetFlags(sandboxDeleteCmd)
 	sandboxDeleteCmd.Flags().String("confirm", "", "Skip the prompt by passing the sandbox name as confirmation")
 	sandboxCmd.AddCommand(sandboxDeleteCmd)
 }
 
 func runSandboxDelete(cmd *cobra.Command, args []string) error {
-	if !targetsDeployment(cmd) {
-		return errSandboxDeleteNeedsTarget()
-	}
 	at, err := getCurrentAccountToken(cmd.Context())
 	if err != nil {
 		return errSandboxRequiresLogin(err)

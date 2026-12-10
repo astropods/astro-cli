@@ -1031,12 +1031,26 @@ func msgAgentConnectionAllowed(label, provider string, scopes []string, reason s
 	return s
 }
 
+// consentDurationWords spells out each --for value the server accepts.
+var consentDurationWords = map[string]string{"24h": "24 hours", "7d": "7 days", "30d": "30 days"}
+
 func msgAgentConnectionAllowedFor(duration string) string {
+	if words, ok := consentDurationWords[duration]; ok {
+		duration = words
+	}
 	return fmt.Sprintf("Access ends in %s.", duration)
 }
 
 func msgAgentConnectionAllowedUntilRevoked() string {
 	return fmt.Sprintf("Access lasts until you revoke it with '%s agent connections revoke <provider>'.", buildinfo.BinaryName)
+}
+
+func errAgentAlertsWindowOutOfRange(value string) error {
+	return newCLIError(
+		fmt.Sprintf("--window %s is out of range", value),
+		"Use a window longer than zero and at most 30d, such as 24h or 7d.",
+		nil,
+	)
 }
 
 func errAgentConnectionNoPersonalAccount() error {
@@ -2101,14 +2115,6 @@ func errSandboxShellForbidden() error {
 	return newCLIError(
 		"You can't open a shell on this agent's sandboxes",
 		"Ask an account admin for operate access to the agent.",
-		nil,
-	)
-}
-
-func errSandboxDeleteNeedsTarget() error {
-	return newCLIError(
-		"Name the deployed agent whose sandbox to delete",
-		"Pass --name, --id or --env. This command deletes only a deployed agent's sandboxes.",
 		nil,
 	)
 }

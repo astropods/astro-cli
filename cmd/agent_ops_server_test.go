@@ -80,3 +80,19 @@ func runAgentOp(t *testing.T, cmd *cobra.Command, flags map[string]string, args 
 	err := cmd.RunE(cmd, args)
 	return stripANSI(buf.String()), err
 }
+
+// validateAgentOp runs the checks cobra makes before cmd's RunE, its flag
+// groups among them, with flags set. runAgentOp skips these checks.
+func validateAgentOp(t *testing.T, cmd *cobra.Command, flags map[string]string) error {
+	t.Helper()
+	for name, value := range flags {
+		f := cmd.Flags().Lookup(name)
+		require.NotNil(t, f, name)
+		require.NoError(t, cmd.Flags().Set(name, value))
+		t.Cleanup(func() {
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		})
+	}
+	return cmd.ValidateFlagGroups()
+}

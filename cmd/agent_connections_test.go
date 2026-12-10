@@ -77,7 +77,7 @@ func TestAgentConnectionsAllow(t *testing.T) {
 			forFlag:  "7d",
 			reply:    opsReply{status: http.StatusNoContent},
 			wantBody: map[string]any{"providers": []any{"github"}, "expires_in": "7d"},
-			wantOut:  []string{msgAgentConnectionAllowedFor("7d")},
+			wantOut:  []string{"Access ends in 7 days."},
 		},
 		{
 			name:     "a 409 says the caller has no personal account",

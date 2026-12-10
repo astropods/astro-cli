@@ -65,9 +65,9 @@ func TestSandboxDeleteWithoutTargetSendsNoRequest(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 
-	_, err := runAgentOp(t, sandboxDeleteCmd, map[string]string{"confirm": "sb-1"}, "sb-1")
+	err := validateAgentOp(t, sandboxDeleteCmd, map[string]string{"confirm": "sb-1"})
 
 	require.Error(t, err)
-	assert.Equal(t, errSandboxDeleteNeedsTarget().Error(), err.Error())
+	assert.Contains(t, err.Error(), "at least one of the flags in the group [name id env] is required")
 	assert.Zero(t, requests)
 }
