@@ -493,7 +493,7 @@ func TestAgentRestart(t *testing.T) {
 		{name: "restart agent component", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusOK, wantOut: "restarted"},
 		{name: "restart with --id skips lookup", component: "agent", useID: true, runtime: runtimeWithPod, actionStatus: http.StatusOK, wantOut: "restarted"},
 		{name: "unknown component returns error", component: "collector", runtime: runtimeWithPod, actionStatus: http.StatusOK, wantErr: errAgentUnknownRestartComponent("collector")},
-		{name: "not found", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusNotFound, wantErr: errAgentRestartNotFound("agent", "my-agent")},
+		{name: "not found", component: "agent", runtime: runtimeWithPod, actionStatus: http.StatusNotFound, wantErr: errAgentDeploymentNotFound("my-agent")},
 		{name: "no agent workload returns error", component: "agent", runtime: runtimeWithPod, noAgent: true, actionStatus: http.StatusOK, wantErr: errAgentNoComponent("agent", "my-agent")},
 		{name: "workload without a pod returns error", component: "agent", runtime: runtimeWithoutPod, actionStatus: http.StatusOK, wantErr: errAgentNoRunningPod("agent", "my-agent")},
 		{name: "failed runtime request returns error", component: "agent", runtimeErr: true, actionStatus: http.StatusOK, wantErr: fmt.Errorf(`fetching deployment runtime: server returned status 500: {"error":"runtime unavailable"}`)},

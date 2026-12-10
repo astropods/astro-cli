@@ -22,7 +22,6 @@ func TestErrAgentTargetMessages(t *testing.T) {
 	require.EqualError(t, errAgentTraceNotFound("abc123", "coach"), `no trace "abc123" found for "coach"`)
 	require.EqualError(t, errAgentUnknownRestartComponent("collector"), `unknown component "collector" — must be: agent`)
 	require.EqualError(t, errAgentNoComponent("agent", "coach"), `no "agent" component found for coach — use 'agent get --name coach' to see available components`)
-	require.EqualError(t, errAgentRestartNotFound("agent", "coach"), `could not restart the "agent" component of coach — its pod was not found (it may have just been replaced); run the command again`)
 	require.EqualError(t, errAgentNoRunningPod("agent", "coach"), `the "agent" component of coach has no running pod to restart — use 'agent get --name coach' to check its status`)
 	require.Equal(t, msgNoTracesForAgent("coach"), "No traces found for coach")
 	require.Equal(t, msgLoginPriorAccountUnavailable("acme-corp"), "  Note: previous account \"acme-corp\" is no longer available; using personal account.\n")
