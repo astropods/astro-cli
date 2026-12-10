@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"context"
+	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/spf13/cobra"
 )
@@ -82,18 +85,31 @@ func fetchAgentDeploymentSummary(ctx context.Context, id string, at AccountToken
 }
 
 func findDeploymentByTarget(cmd *cobra.Command, target string, at AccountToken, verbose bool) (*agentDeployment, error) {
-	result, err := listAccountDeployments(cmd.Context(), at, verbose)
-	if err != nil {
-		return nil, err
-	}
 	var byBlueprint []*agentDeployment
-	for i := range result.Deployments {
-		d := &result.Deployments[i]
-		if d.DisplayName == target {
-			return d, nil
+	match := func(deployments []agentDeployment) *agentDeployment {
+		for i := range deployments {
+			d := &deployments[i]
+			if d.DisplayName == target {
+				return d
+			}
+			if d.Name == target {
+				byBlueprint = append(byBlueprint, d)
+			}
 		}
-		if d.Name == target {
-			byBlueprint = append(byBlueprint, d)
+		return nil
+	}
+	if envTokenModeActive() {
+		d, err := scanAccountDeploymentPages(cmd.Context(), at, verbose, match)
+		if d != nil || err != nil {
+			return d, err
+		}
+	} else {
+		result, err := listAccountDeployments(cmd.Context(), at, verbose)
+		if err != nil {
+			return nil, err
+		}
+		if d := match(result.Deployments); d != nil {
+			return d, nil
 		}
 	}
 	switch len(byBlueprint) {
@@ -107,6 +123,32 @@ func findDeploymentByTarget(cmd *cobra.Command, target string, at AccountToken, 
 		matches[i] = agentTargetMatch(d)
 	}
 	return nil, errAgentTargetAmbiguous(target, matches)
+}
+
+const accountDeploymentsPageSize = 100
+
+type accountDeploymentsPage struct {
+	Deployments []agentDeployment `json:"deployments"`
+	HasMore     bool              `json:"has_more"`
+}
+
+// scanAccountDeploymentPages reads GET /accounts/:account/deployments a page
+// at a time until visit returns a deployment or the pages run out.
+func scanAccountDeploymentPages(ctx context.Context, at AccountToken, verbose bool, visit func([]agentDeployment) *agentDeployment) (*agentDeployment, error) {
+	for offset := 0; ; offset += accountDeploymentsPageSize {
+		query := url.Values{"limit": {strconv.Itoa(accountDeploymentsPageSize)}, "offset": {strconv.Itoa(offset)}}
+		u := apiPath(agentBaseURL(), at.Account, "accounts", "deployments") + "?" + query.Encode()
+		var page accountDeploymentsPage
+		if _, err := apiCall(ctx, http.MethodGet, u, nil, at.Token, verbose, &page); err != nil {
+			return nil, err
+		}
+		if d := visit(page.Deployments); d != nil {
+			return d, nil
+		}
+		if !page.HasMore || len(page.Deployments) == 0 {
+			return nil, nil
+		}
+	}
 }
 
 func agentTargetMatch(d *agentDeployment) string {

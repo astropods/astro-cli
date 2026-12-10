@@ -146,7 +146,7 @@ func apiCallWithHeaders(ctx context.Context, method, reqURL string, body any, to
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, newAPIError(resp.StatusCode, respBody)
+		return resp.StatusCode, apiResponseError(resp.StatusCode, respBody)
 	}
 
 	if dest != nil {
@@ -196,7 +196,7 @@ func apiUpload(ctx context.Context, method, reqURL, contentType string, body io.
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, newAPIError(resp.StatusCode, respBody)
+		return resp.StatusCode, apiResponseError(resp.StatusCode, respBody)
 	}
 
 	if dest != nil {
@@ -279,7 +279,7 @@ func apiStreamResponse(ctx context.Context, reqURL string, token string, verbose
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close() //nolint:errcheck,gosec
-		return resp.StatusCode, nil, newAPIError(resp.StatusCode, body)
+		return resp.StatusCode, nil, apiResponseError(resp.StatusCode, body)
 	}
 	return resp.StatusCode, resp, nil
 }
