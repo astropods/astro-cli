@@ -321,9 +321,13 @@ func errEnvTokenExpired(cause error) error {
 func errEnvTokenAccountLookup(err error) error {
 	return newCLIError(
 		fmt.Sprintf("The account for the token in %s couldn't be found", envvar.AccessToken),
-		"Check that the person who approved the agent is still a member of its account.",
+		"Run the command again. If it keeps failing, check that the agent or app behind the token is still connected to exactly one account.",
 		err,
 	)
+}
+
+func errAgentTokenNotRecognized() error {
+	return errors.New("the server did not recognize the agent token")
 }
 
 func errEnvTokenAccountMismatch(requested, bound string) error {

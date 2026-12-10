@@ -377,7 +377,7 @@ func TestAnAgentTokenNeverFallsBackToTheSavedProfile(t *testing.T) {
 		wantErr  error
 	}{
 		{name: "/me fails", meStatus: http.StatusBadGateway, me: map[string]string{"error": "upstream"}, wantErr: errEnvTokenAccountLookup(newAPIError(http.StatusBadGateway, []byte(`{"error":"upstream"}`)))},
-		{name: "/me answers as a person", meStatus: http.StatusOK, me: personMe, wantErr: errEnvTokenAccountLookup(errors.New("the server did not recognize the agent token"))},
+		{name: "/me answers as a person", meStatus: http.StatusOK, me: personMe, wantErr: errEnvTokenAccountLookup(errAgentTokenNotRecognized())},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

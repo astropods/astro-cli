@@ -318,9 +318,9 @@ func accountToken(ctx context.Context, account string, force bool) (string, erro
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if account, err := envTokenModeAccount(ctx); err != nil {
+	if bound, err := envTokenModeAccount(ctx); err != nil {
 		return "", err
-	} else if account != "" {
+	} else if bound != "" {
 		return auth.GetEnvAccessToken(), nil
 	}
 	if auth.UsesMachineCredentials() {
@@ -480,19 +480,17 @@ func envTokenModeActive() bool {
 // agent's token fails instead, so it never falls back to the saved profile.
 func resolveEnvTokenAccount(ctx context.Context, token string) (string, error) {
 	me, status, err := fetchMe(ctx, accountBaseURL(), token)
-	if status == http.StatusUnauthorized && auth.LooksLikeAgentToken(token) {
+	agent := auth.LooksLikeAgentToken(token)
+	switch {
+	case agent && status == http.StatusUnauthorized:
 		return "", errEnvTokenExpired(err)
-	}
-	if err == nil && !me.Delegated && auth.LooksLikeAgentToken(token) {
-		err = errors.New("the server did not recognize the agent token")
-	}
-	if err != nil && auth.LooksLikeAgentToken(token) {
+	case agent && err != nil:
 		return "", errEnvTokenAccountLookup(err)
-	}
-	if err != nil || !me.Delegated {
+	case agent && !me.Delegated:
+		return "", errEnvTokenAccountLookup(errAgentTokenNotRecognized())
+	case err != nil || !me.Delegated:
 		return "", nil
-	}
-	if len(me.Accounts) != 1 {
+	case len(me.Accounts) != 1:
 		return "", errEnvTokenAccountLookup(fmt.Errorf("expected one account, got %d", len(me.Accounts)))
 	}
 	return me.Accounts[0].Name, nil
