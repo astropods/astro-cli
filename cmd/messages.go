@@ -149,7 +149,7 @@ func errAgentNoComponent(component, label string) error {
 }
 
 func errAgentRestartNotFound(component, label string) error {
-	return fmt.Errorf("the %q component of %s is gone, so it could not be restarted — the pod may have been replaced; run the command again", component, label)
+	return fmt.Errorf("could not restart the %q component of %s — its pod was not found (it may have just been replaced); run the command again", component, label)
 }
 
 func errAgentNoRunningPod(component, label string) error {
