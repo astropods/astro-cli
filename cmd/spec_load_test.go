@@ -68,16 +68,24 @@ func TestParseSpec_ErrorPrintsNoWarnings(t *testing.T) {
 func TestCommandsThatReadTheSpecPrintItsWarnings(t *testing.T) {
 	tests := []struct {
 		name string
-		run  func(specPath string) error
+		run  func(t *testing.T, specPath string) error
 	}{
-		{name: "ast spec validate", run: func(specPath string) error {
+		{name: "ast spec validate", run: func(t *testing.T, specPath string) error {
 			var err error
 			captureStdout(t, func() { _, err = validateSpecFile(specPath) })
 			return err
 		}},
-		{name: "ast spec explain", run: func(specPath string) error {
+		{name: "ast spec explain", run: func(t *testing.T, specPath string) error {
 			var err error
 			captureStdout(t, func() { err = runExplain(specPath, filepath.Dir(specPath)) })
+			return err
+		}},
+		// runChatTest runs in a directory of its own, whose spec has the same
+		// unsupported version.
+		{name: "ast chat with no target flag", run: func(t *testing.T, _ string) error {
+			srv := &chatTestServer{streams: []string{chatConnected() + chatChunk("1", "delta", "Hello") + chatFinish("2")}}
+			out, _, err := runChatTest(t, srv, chatRun{local: true}, "Say hello")
+			assert.Equal(t, "Hello\n", out, "the warning stays off stdout")
 			return err
 		}},
 	}
@@ -86,7 +94,7 @@ func TestCommandsThatReadTheSpecPrintItsWarnings(t *testing.T) {
 			out := captureSpecWarnings(t)
 			specPath := writeSpecFile(t, "spec: package/v1\nname: demo\nmeta: {}\nagent:\n  image: demo:latest\n")
 
-			require.NoError(t, tt.run(specPath))
+			require.NoError(t, tt.run(t, specPath))
 			assert.Equal(t, msgSpecWarning(unsupportedVersionWarning)+"\n", out.String())
 		})
 	}

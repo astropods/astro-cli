@@ -15,7 +15,6 @@ import (
 
 	"github.com/astropods/astro-cli/internal/buildinfo"
 	"github.com/astropods/astro-cli/internal/chatui"
-	spec "github.com/astropods/astro-spec"
 	"github.com/spf13/cobra"
 )
 
@@ -146,7 +145,7 @@ func resolveLocalChatTarget(cmd *cobra.Command) (chatTarget, error) {
 	if err != nil {
 		return chatTarget{}, errChatNoLocalSpec()
 	}
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return chatTarget{}, err
 	}
