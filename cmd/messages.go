@@ -1045,6 +1045,14 @@ func msgAgentConnectionAllowedUntilRevoked() string {
 	return fmt.Sprintf("Access lasts until you revoke it with '%s agent connections revoke <provider>'.", buildinfo.BinaryName)
 }
 
+func errAgentConnectionForInvalid(value string) error {
+	return newCLIError(
+		fmt.Sprintf("--for %s is not a length access can last", value),
+		"Use 24h, 7d or 30d, or leave --for out to keep access until you revoke it.",
+		nil,
+	)
+}
+
 func errAgentAlertsWindowOutOfRange(value string) error {
 	return newCLIError(
 		fmt.Sprintf("--window %s is out of range", value),

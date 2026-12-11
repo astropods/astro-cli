@@ -188,6 +188,10 @@ func runAgentConnectionsAllowed(cmd *cobra.Command, _ []string) error {
 }
 
 func runAgentConnectionsAllow(cmd *cobra.Command, args []string) error {
+	forFlag := flagString(cmd, "for")
+	if _, ok := consentDurationWords[forFlag]; forFlag != "" && !ok {
+		return errAgentConnectionForInvalid(forFlag)
+	}
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {
 		return err
@@ -206,7 +210,7 @@ func runAgentConnectionsAllow(cmd *cobra.Command, args []string) error {
 	}
 
 	body := map[string]any{"providers": args}
-	if forFlag := flagString(cmd, "for"); forFlag != "" {
+	if forFlag != "" {
 		body["expires_in"] = forFlag
 	}
 	u := fmt.Sprintf("%s/api/v1/deployments/%s/connections/consent", agentBaseURL(), url.PathEscape(dep.ID))
@@ -233,7 +237,7 @@ func runAgentConnectionsAllow(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Fprintf(w, "  %s✓%s %s\n", colorGreen, colorReset, msgAgentConnectionAllowed(label, provider, scopes, reason)) //nolint:errcheck,gosec
 	}
-	if forFlag := flagString(cmd, "for"); forFlag != "" {
+	if forFlag != "" {
 		fmt.Fprintln(w, msgAgentConnectionAllowedFor(forFlag)) //nolint:errcheck,gosec
 	} else {
 		fmt.Fprintln(w, msgAgentConnectionAllowedUntilRevoked()) //nolint:errcheck,gosec

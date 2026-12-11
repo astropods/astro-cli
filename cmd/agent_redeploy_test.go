@@ -474,3 +474,26 @@ func TestAgentRedeployHiddenAliasKeepsTheEarlierPath(t *testing.T) {
 		assert.NotNil(t, found.Flags().Lookup(name), "the alias takes --%s like agent deployment redeploy", name)
 	}
 }
+
+func TestAgentRedeployHiddenAliasReachesTheDeployEndpoint(t *testing.T) {
+	deployments := []agentDeployment{
+		{ID: "dep-xyz", Name: "my-bp", DisplayName: "my-agent", BuildID: "build-1", Status: "active"},
+	}
+	var captured deployTemplateRequest
+	deployed := false
+	capturing := makeRedeployCapturingHandler(t, deployments, &captured)
+	setupAgentRedeployTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/deploy" {
+			deployed = true
+		}
+		capturing.ServeHTTP(w, r)
+	}))
+
+	agentRedeployAliasCmd.SetOut(&bytes.Buffer{})
+	agentRedeployAliasCmd.SetContext(context.Background())
+
+	setAgentTargetName(t, agentRedeployAliasCmd, "my-agent")
+	require.NoError(t, agentRedeployAliasCmd.RunE(agentRedeployAliasCmd, nil))
+	assert.Equal(t, "dep-xyz", captured.DeploymentID)
+	assert.True(t, deployed, "the alias sends the redeploy to /api/v1/deploy")
+}

@@ -114,6 +114,16 @@ func TestAgentConnectionsAllow(t *testing.T) {
 	}
 }
 
+func TestAgentConnectionsAllowRefusesAnUnknownForBeforeAnyRequest(t *testing.T) {
+	got := setupAgentOpsServer(t, map[string]opsReply{})
+
+	_, err := runAgentOp(t, agentConnectionsAllowCmd, map[string]string{"name": "my-agent", "for": "12h"}, "github")
+
+	require.Error(t, err)
+	assert.Equal(t, errAgentConnectionForInvalid("12h").Error(), err.Error())
+	assert.Empty(t, *got)
+}
+
 func TestAgentConnectionsRevoke(t *testing.T) {
 	cases := []struct {
 		name    string

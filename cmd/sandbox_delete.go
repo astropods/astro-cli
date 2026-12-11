@@ -29,12 +29,13 @@ func runSandboxDelete(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return errSandboxRequiresLogin(err)
 	}
-	target, err := resolveSandboxTarget(cmd, at)
+	verbose, _ := cmd.Root().PersistentFlags().GetBool("verbose")
+	dep, err := resolveAgentTarget(cmd, at, verbose)
 	if err != nil {
 		return err
 	}
 	name := args[0]
-	label := target.label()
+	label := deploymentLabel(dep)
 
 	if !confirmDelete(cmd,
 		fmt.Sprintf("Delete sandbox %q on %s?", name, label),
@@ -43,8 +44,7 @@ func runSandboxDelete(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	verbose, _ := cmd.Root().PersistentFlags().GetBool("verbose")
-	u := fmt.Sprintf("%s/api/v1/deployments/%s/sandboxes/%s", agentBaseURL(), url.PathEscape(target.deployment.ID), url.PathEscape(name))
+	u := fmt.Sprintf("%s/api/v1/deployments/%s/sandboxes/%s", agentBaseURL(), url.PathEscape(dep.ID), url.PathEscape(name))
 	status, err := apiCall(cmd.Context(), http.MethodDelete, u, nil, at.Token, verbose, nil)
 	if isNotFound(status, err) {
 		return errSandboxDeleteNotFound(name, label)
