@@ -194,27 +194,27 @@ func TestReadVarFiles(t *testing.T) {
 		{
 			name:    "missing file",
 			flags:   []string{"TLS_KEY=" + missingPath},
-			wantErr: errVarFromFileNotFound("TLS_KEY", missingPath),
+			wantErr: errVarFileNotFound("--var-from-file TLS_KEY", missingPath),
 		},
 		{
 			name:    "directory",
 			flags:   []string{"TLS_KEY=" + dir},
-			wantErr: errVarFromFileIsDir("TLS_KEY", dir),
+			wantErr: errVarFileIsDir("--var-from-file TLS_KEY", dir),
 		},
 		{
 			name:    "one byte over the size limit",
 			flags:   []string{"BIG=" + overLimitPath},
-			wantErr: errVarFromFileTooLarge("BIG", overLimitPath, maxVarFileSize),
+			wantErr: errVarFileTooLarge("--var-from-file BIG", overLimitPath, maxVarFileSize),
 		},
 		{
 			name:    "binary without a NUL byte",
 			flags:   []string{"TLS_CERT=" + binaryPath},
-			wantErr: errVarFromFileNotText("TLS_CERT", binaryPath),
+			wantErr: errVarFileNotText("--var-from-file TLS_CERT", binaryPath),
 		},
 		{
 			name:    "a NUL byte",
 			flags:   []string{"NOTE=" + nulPath},
-			wantErr: errVarFromFileNotText("NOTE", nulPath),
+			wantErr: errVarFileNotText("--var-from-file NOTE", nulPath),
 		},
 	}
 

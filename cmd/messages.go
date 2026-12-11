@@ -661,24 +661,28 @@ func errInvalidVarFromFile(raw string) error {
 	return fmt.Errorf("invalid --var-from-file %q: expected KEY=PATH, e.g. --var-from-file TLS_KEY=./key.pem", raw)
 }
 
-func errVarFromFileNotFound(key, path string) error {
-	return fmt.Errorf("--var-from-file %s: no file at %s", key, path)
+func errVarFileNotFound(flag, path string) error {
+	return fmt.Errorf("%s: no file at %s", flag, path)
 }
 
-func errReadVarFromFile(key string, err error) error {
-	return fmt.Errorf("--var-from-file %s: %w", key, err)
+func errReadVarFile(flag string, err error) error {
+	return fmt.Errorf("%s: %w", flag, err)
 }
 
-func errVarFromFileIsDir(key, path string) error {
-	return fmt.Errorf("--var-from-file %s: %s is a directory, not a file", key, path)
+func errVarFileIsDir(flag, path string) error {
+	return fmt.Errorf("%s: %s is a directory, not a file", flag, path)
 }
 
-func errVarFromFileTooLarge(key, path string, limit int) error {
-	return fmt.Errorf("--var-from-file %s: %s is larger than %d KB", key, path, limit/1024)
+func errVarFileTooLarge(flag, path string, limit int) error {
+	return fmt.Errorf("%s: %s is larger than %d KB", flag, path, limit/1024)
 }
 
-func errVarFromFileNotText(key, path string) error {
-	return fmt.Errorf("--var-from-file %s: %s isn't text. Convert it to PEM or base64-encode it first", key, path)
+func errVarFileNotText(flag, path string) error {
+	return fmt.Errorf("%s: %s isn't text. Convert it to PEM or base64-encode it first", flag, path)
+}
+
+func errValueFromFileEmpty(path string) error {
+	return fmt.Errorf("--value-from-file: %s is empty", path)
 }
 
 func errVarAndVarFromFile(key string) error {
