@@ -7,8 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	deployspec "github.com/astropods/astro-spec/deploy"
 )
 
 const deployFileTemplatePath = "POST /api/v1/agents/testaccount/mybot/deployment-template"
@@ -161,16 +159,96 @@ environments:
 }
 
 func TestDeployFileRefusesAVariableFileForASecret(t *testing.T) {
+	const key = "-----BEGIN KEY-----\n"
+	cases := []struct {
+		name  string
+		write bool
+	}{
+		{name: "a secret's file is never sent", write: true},
+		{name: "a missing secret file gets the secret error, not file not found", write: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := setupEnvTest(t)
+			fake.templateVars = map[string]any{"TLS_KEY": map[string]any{"secret": true}}
+			path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_KEY: {file: key.pem}}}}\n")
+			if tc.write {
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "key.pem"), []byte(key), 0o600))
+			}
+			setDeployFlags(t, "file", path)
+
+			out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+			require.EqualError(t, err, errDeployFileFailed([]string{"main"}, 1).Error())
+			assert.Contains(t, out, msgDeployFileEnvironmentFailed("main", errDeployFileSecretFile("TLS_KEY")))
+			assert.False(t, fake.called("POST /api/v1/deploy"))
+			for _, body := range fake.bodyLog[deployFileTemplatePath] {
+				assert.Nil(t, body["variables"], "the template is asked before the file is read, so TLS_KEY is never sent")
+			}
+		})
+	}
+}
+
+func TestDeployFileFailsAnEnvironmentWhoseFileCantBeRead(t *testing.T) {
+	cases := []struct {
+		name    string
+		file    string
+		setup   func(t *testing.T, dir string)
+		wantMsg string
+	}{
+		{
+			name:    "a missing file",
+			file:    "certs/tls.crt",
+			wantMsg: "variable TLS_CERT: certs/tls.crt: file not found",
+		},
+		{
+			name:    "a directory",
+			file:    "certs",
+			setup:   func(t *testing.T, dir string) { require.NoError(t, os.Mkdir(filepath.Join(dir, "certs"), 0o750)) },
+			wantMsg: "variable TLS_CERT: certs: is a directory, not a file",
+		},
+		{
+			name: "a link out of the folder",
+			file: "tls.crt",
+			setup: func(t *testing.T, dir string) {
+				outside := filepath.Join(t.TempDir(), "id_rsa")
+				require.NoError(t, os.WriteFile(outside, []byte("private\n"), 0o600))
+				require.NoError(t, os.Symlink(outside, filepath.Join(dir, "tls.crt")))
+			},
+			wantMsg: "variable TLS_CERT: tls.crt: path escapes from parent",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := setupEnvTest(t)
+			path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_CERT: {file: "+tc.file+"}}}}\n")
+			if tc.setup != nil {
+				tc.setup(t, filepath.Dir(path))
+			}
+			setDeployFlags(t, "file", path)
+
+			out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+			require.EqualError(t, err, errDeployFileFailed([]string{"main"}, 1).Error())
+			assert.Contains(t, out, "main: "+tc.wantMsg)
+			assert.Len(t, fake.bodyLog[deployFileTemplatePath], 1, "only the template call that checks for secrets")
+			assert.False(t, fake.called("POST /api/v1/deploy"))
+		})
+	}
+}
+
+func TestDeployFileFollowsALinkInsideTheFolder(t *testing.T) {
+	const cert = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIU\n-----END CERTIFICATE-----\n"
 	fake := setupEnvTest(t)
-	fake.templateVars = map[string]any{"TLS_KEY": map[string]any{"secret": true}}
-	path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_KEY: {file: key.pem}}}}\n")
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "key.pem"), []byte("-----BEGIN KEY-----\n"), 0o600))
+	path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_CERT: {file: current.crt}}}}\n")
+	dir := filepath.Dir(path)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls-2026.crt"), []byte(cert), 0o600))
+	require.NoError(t, os.Symlink("tls-2026.crt", filepath.Join(dir, "current.crt")))
 	setDeployFlags(t, "file", path)
 
-	out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
-	require.EqualError(t, err, errDeployFileFailed([]string{"main"}, 1).Error())
-	assert.Contains(t, out, msgDeployFileEnvironmentFailed("main", errDeployFileSecretFile("TLS_KEY")))
-	assert.False(t, fake.called("POST /api/v1/deploy"), "a secret read from a file never deploys")
+	_, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+	require.NoError(t, err)
+	templates := finalizedTemplates(fake.bodyLog[deployFileTemplatePath])
+	require.Len(t, templates, 1)
+	assert.Equal(t, map[string]any{"TLS_CERT": map[string]any{"value": cert}}, templates[0]["variables"])
 }
 
 func TestDeployFileRemovesOnlyTheEnvironmentItCreatedWhenTheDeployFails(t *testing.T) {
@@ -238,26 +316,6 @@ func TestDeployFileRefusals(t *testing.T) {
 		_, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
 		require.EqualError(t, err, errDeployFileUnknownEnv("qa", path, []string{"main", "staging"}).Error())
 		assert.Empty(t, fake.requests, "nothing is called before the file checks out")
-	})
-
-	t.Run("a variable file that doesn't exist", func(t *testing.T) {
-		fake := setupEnvTest(t)
-		path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_CERT: {file: certs/tls.crt}}}}\n")
-		setDeployFlags(t, "file", path)
-		_, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
-		require.ErrorIs(t, err, deployspec.ErrFileNotFound)
-		require.EqualError(t, err, path+": environment main: variable TLS_CERT: certs/tls.crt: file not found")
-		assert.Empty(t, fake.requests, "nothing is called before every file checks out")
-	})
-
-	t.Run("a variable file that is a directory", func(t *testing.T) {
-		fake := setupEnvTest(t)
-		path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_CERT: {file: certs}}}}\n")
-		require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(path), "certs"), 0o750))
-		setDeployFlags(t, "file", path)
-		_, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
-		require.EqualError(t, err, path+": environment main: variable TLS_CERT: certs: is a directory, not a file")
-		assert.Empty(t, fake.requests)
 	})
 
 	t.Run("no astropods.yml beside the file", func(t *testing.T) {

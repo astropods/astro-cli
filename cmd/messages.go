@@ -1983,10 +1983,6 @@ func errDeployFileVariableIsDir() error {
 	return errors.New("is a directory, not a file")
 }
 
-func errDeployFileEnvironment(path, env string, err error) error {
-	return fmt.Errorf("%s: environment %s: %w", path, env, err)
-}
-
 func errDeployFileFailed(failed []string, total int) error {
 	return fmt.Errorf("%d of %d environments failed to deploy: %s", len(failed), total, strings.Join(failed, ", "))
 }

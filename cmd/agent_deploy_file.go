@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -62,14 +63,6 @@ func runDeployFile(cmd *cobra.Command, args []string, path string) error {
 			return errDeployFileUnknownEnv(env, path, doc.Names())
 		}
 	}
-	readFile := func(rel string) ([]byte, error) { return readDeployFileVariable(dir, rel) }
-	for _, env := range selected {
-		resolved, err := doc.Environments[env].ResolveFiles(readFile)
-		if err != nil {
-			return errDeployFileEnvironment(path, env, err)
-		}
-		doc.Environments[env] = resolved
-	}
 
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {
@@ -83,9 +76,10 @@ func runDeployFile(cmd *cobra.Command, args []string, path string) error {
 	build, _ := cmd.Flags().GetString("build")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	w := cmd.OutOrStdout()
+	readFile := func(rel string) ([]byte, error) { return readDeployFileVariable(dir, rel) }
 	var failed []string
 	for _, env := range selected {
-		if err := deployFileEnvironment(cmd, at, verbose, name, env, doc.Environments[env], existing, build, dryRun); err != nil {
+		if err := deployFileEnvironment(cmd, at, verbose, name, env, doc.Environments[env], readFile, existing, build, dryRun); err != nil {
 			color.New(color.FgRed).Fprintf(w, "  ✗ %s\n", msgDeployFileEnvironmentFailed(env, err)) //nolint:errcheck,gosec
 			failed = append(failed, env)
 		}
@@ -99,10 +93,15 @@ func runDeployFile(cmd *cobra.Command, args []string, path string) error {
 	return nil
 }
 
-func deployFileEnvironment(cmd *cobra.Command, at AccountToken, verbose bool, blueprint, envName string, entry deployspec.Environment, existing []blueprintEnvironment, build string, dryRun bool) error {
+func deployFileEnvironment(cmd *cobra.Command, at AccountToken, verbose bool, blueprint, envName string, entry deployspec.Environment, readFile func(string) ([]byte, error), existing []blueprintEnvironment, build string, dryRun bool) error {
 	var environment *blueprintEnvironment
 	if i := slices.IndexFunc(existing, func(e blueprintEnvironment) bool { return e.Name == envName }); i >= 0 {
 		environment = &existing[i]
+	}
+
+	entry, err := readDeployFileVariables(cmd, at, verbose, blueprint, entry, environment, build, readFile)
+	if err != nil {
+		return err
 	}
 
 	req := deployFileTemplateRequest(entry)
@@ -143,7 +142,7 @@ func deployFileEnvironment(cmd *cobra.Command, at AccountToken, verbose bool, bl
 		target = &blueprintEnvironment{Name: envName}
 	}
 
-	err := runDeployWithRequest(cmd, at, verbose, at.Account, blueprint, displayName, target, req, dryRun, func(tmpl deployTemplateResponse) error {
+	err = runDeployWithRequest(cmd, at, verbose, at.Account, blueprint, displayName, target, req, dryRun, func(tmpl deployTemplateResponse) error {
 		fmt.Fprint(cmd.OutOrStdout(), msgDeployFilePlan(buildDeployPlan(entry, stored, tmpl, build != "", latestBuild))) //nolint:errcheck,gosec
 		for varName, v := range entry.Variables {
 			if v.Value == "" || !tmpl.Variables[varName].Secret {
@@ -164,10 +163,44 @@ func deployFileEnvironment(cmd *cobra.Command, at AccountToken, verbose bool, bl
 	return err
 }
 
+// readDeployFileVariables reads entry's { file } variables once the template has
+// said which variables are secret, so a secret's file is never read or sent.
+func readDeployFileVariables(cmd *cobra.Command, at AccountToken, verbose bool, blueprint string, entry deployspec.Environment, environment *blueprintEnvironment, build string, readFile func(string) ([]byte, error)) (deployspec.Environment, error) {
+	if !slices.ContainsFunc(slices.Collect(maps.Values(entry.Variables)), func(v deployspec.Variable) bool { return v.File != "" }) {
+		return entry, nil
+	}
+	req := deployFileTemplateRequest(entry)
+	req.Build = build
+	req.TargetAccount = at.Account
+	if environment != nil {
+		req.DeploymentID = environment.DeploymentID
+	}
+	tmpl, err := postDeployTemplate(cmd, at, verbose, at.Account, blueprint, req)
+	if err != nil {
+		return entry, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(entry.Variables)) {
+		if entry.Variables[name].File != "" && tmpl.Variables[name].Secret {
+			return entry, errDeployFileSecretFile(name)
+		}
+	}
+	return entry.ResolveFiles(readFile)
+}
+
+// readDeployFileVariable opens rel through an os.Root, which refuses a link
+// that leads out of the deploy file's folder.
 func readDeployFileVariable(dir, rel string) ([]byte, error) {
-	f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel))) //nolint:gosec // the deploy file names it, inside its own folder
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close() //nolint:errcheck
+	f, err := root.Open(filepath.FromSlash(rel))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, deployspec.ErrFileNotFound
+	}
+	if pathErr := (*fs.PathError)(nil); errors.As(err, &pathErr) {
+		return nil, pathErr.Err
 	}
 	if err != nil {
 		return nil, err
