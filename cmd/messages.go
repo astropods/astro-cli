@@ -1068,6 +1068,99 @@ func msgAgentJobsHeader(label string) string {
 	return fmt.Sprintf("Jobs on %s:", label)
 }
 
+func msgAgentRenamed(from, to string) string {
+	return fmt.Sprintf("Renamed %s to %s", from, to)
+}
+
+func msgAgentCanceling(label string) string {
+	return fmt.Sprintf("Canceling the deploy of %s", label)
+}
+
+func msgAgentCanceled(label string) string {
+	return fmt.Sprintf("%s deploy canceled", label)
+}
+
+func errAgentNothingDeploying(label string) error {
+	return newCLIError(
+		fmt.Sprintf("%s is not deploying, so there is nothing to cancel", label),
+		fmt.Sprintf("Check its status with '%s agent get'.", buildinfo.BinaryName),
+		nil,
+	)
+}
+
+func msgAgentNoEvents(label string) string {
+	return fmt.Sprintf("%s has no recent events.", label)
+}
+
+func msgAgentNoAlerts(label string, window time.Duration) string {
+	return fmt.Sprintf("No alerts fired on %s in the last %s.", label, formatLogWindow(window))
+}
+
+func msgAgentNoConnections(label string) string {
+	return fmt.Sprintf("%s uses no connections.", label)
+}
+
+func msgAgentNoConsents() string {
+	return "You have not allowed any agent to use your connections."
+}
+
+func msgAgentConnectionAllowed(label, provider string, scopes []string, reason string) string {
+	s := fmt.Sprintf("%s can use your %s connection", label, provider)
+	if len(scopes) > 0 {
+		s += " with scopes " + strings.Join(scopes, ", ")
+	}
+	if reason != "" {
+		s += ". Reason: " + reason
+	}
+	return s
+}
+
+// consentDurationWords spells out each --for value the server accepts.
+var consentDurationWords = map[string]string{"24h": "24 hours", "7d": "7 days", "30d": "30 days"}
+
+func msgAgentConnectionAllowedFor(duration string) string {
+	if words, ok := consentDurationWords[duration]; ok {
+		duration = words
+	}
+	return fmt.Sprintf("Access ends in %s.", duration)
+}
+
+func msgAgentConnectionAllowedUntilRevoked() string {
+	return fmt.Sprintf("Access lasts until you revoke it with '%s agent connections revoke <provider>'.", buildinfo.BinaryName)
+}
+
+func errAgentConnectionForInvalid(value string) error {
+	return newCLIError(
+		fmt.Sprintf("--for %s is not a length access can last", value),
+		"Use 24h, 7d or 30d, or leave --for out to keep access until you revoke it.",
+		nil,
+	)
+}
+
+func errAgentAlertsWindowOutOfRange(value string) error {
+	return newCLIError(
+		fmt.Sprintf("--window %s is out of range", value),
+		"Use a window longer than zero and at most 30d, such as 24h or 7d.",
+		nil,
+	)
+}
+
+func errAgentConnectionNoPersonalAccount() error {
+	return newCLIError(
+		"You have no personal account to hold your connections",
+		"Sign in to the web app once to create it, then try again.",
+		nil,
+	)
+}
+
+func msgAgentConnectionRevoked(label, provider string) string {
+	return fmt.Sprintf("%s can no longer use your %s connection", label, provider)
+}
+
+func errAgentConnectionNothingToRevoke(label, provider string) error {
+	return fmt.Errorf("%s has no access to your %s connection to revoke", label, provider)
+}
+
 func errUnknownJobSchedule(unknown, available []string) error {
 	if len(available) == 0 {
 		return fmt.Errorf("this blueprint runs no job on a schedule, so --schedule %s has nothing to set", strings.Join(unknown, ", "))
@@ -1402,7 +1495,7 @@ func errEnvironmentHasAgent(name, blueprint string) error {
 }
 
 func errEnvironmentOccupied(name, blueprint string) error {
-	return fmt.Errorf("environment %q already has an agent; redeploy it instead:\n  %s agent redeploy --blueprint %s --env %s",
+	return fmt.Errorf("environment %q already has an agent; redeploy it instead:\n  %s agent deployment redeploy --blueprint %s --env %s",
 		name, buildinfo.BinaryName, blueprint, name)
 }
 
@@ -1414,7 +1507,7 @@ func errPublishedEnvironmentNotFound(name, ref string, available []string) error
 }
 
 func errPublishedEnvironmentOccupied(name string) error {
-	return fmt.Errorf("environment %q already has an agent; redeploy it instead, with its ID from %s agent list:\n  %s agent redeploy --id <id>",
+	return fmt.Errorf("environment %q already has an agent; redeploy it instead, with its ID from %s agent list:\n  %s agent deployment redeploy --id <id>",
 		name, buildinfo.BinaryName, buildinfo.BinaryName)
 }
 
@@ -2114,6 +2207,18 @@ func errSandboxShellForbidden() error {
 	return newCLIError(
 		"You can't open a shell on this agent's sandboxes",
 		"Ask an account admin for operate access to the agent.",
+		nil,
+	)
+}
+
+func msgSandboxDeleted(name, label string) string {
+	return fmt.Sprintf("Deleted sandbox %s on %s", name, label)
+}
+
+func errSandboxDeleteNotFound(name, label string) error {
+	return newCLIError(
+		fmt.Sprintf("%s has no sandbox named %s", label, name),
+		fmt.Sprintf("Check the name with '%s sandbox list' and the same agent flags.", buildinfo.BinaryName),
 		nil,
 	)
 }

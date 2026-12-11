@@ -147,7 +147,7 @@ func TestMCPToolAnnotationsFollowPolicyClass(t *testing.T) {
 		destructive bool
 	}{
 		{"agent_list", true, false},
-		{"agent_redeploy", false, false},
+		{"agent_deployment_redeploy", false, false},
 		{"agent_delete", false, true},
 	}
 	for _, tt := range tests {
@@ -160,7 +160,7 @@ func TestMCPToolAnnotationsFollowPolicyClass(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"secrets_create", "secrets_update", "login", "account_switch", "knowledge_credentials"} {
+	for _, name := range []string{"secrets_create", "secrets_update", "login", "account_switch", "knowledge_credentials", "agent_redeploy"} {
 		_, ok := byName[name]
 		assert.False(t, ok, "%s must not be served", name)
 	}
@@ -626,4 +626,26 @@ func TestMCPToolSchemaMarshalsAsJSONSchema(t *testing.T) {
 	raw, err := json.Marshal(mcpSchema(t, mcpTestWidgetTool(t)).Properties["var"])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"array","items":{"type":"string"},"description":"Variable"}`, string(raw))
+}
+
+func TestMCPPoliciesClassTheAgentOpsCommands(t *testing.T) {
+	cases := map[string]mcpClass{
+		"agent events":              mcpRead,
+		"agent alerts":              mcpRead,
+		"agent connections list":    mcpRead,
+		"agent connections allowed": mcpRead,
+		"agent rename":              mcpWrite,
+		"agent deployment cancel":   mcpWrite,
+		"agent connections revoke":  mcpWrite,
+		"sandbox delete":            mcpDestructive,
+		// Granting a person's connection tokens is their act, never an AI client's.
+		"agent connections allow": mcpExclude,
+	}
+	for key, want := range cases {
+		t.Run(key, func(t *testing.T) {
+			policy, ok := mcpPolicies[key]
+			require.True(t, ok)
+			assert.Equal(t, want, policy.class)
+		})
+	}
 }

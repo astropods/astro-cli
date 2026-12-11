@@ -463,3 +463,37 @@ func TestRunAgentRedeployLatestNeedsAPublishedBuild(t *testing.T) {
 	require.EqualError(t, err, errBlueprintNoPublishedBuild("my-bp").Error())
 	assert.Empty(t, captured.Build)
 }
+
+func TestAgentRedeployHiddenAliasKeepsTheEarlierPath(t *testing.T) {
+	found, _, err := rootCmd.Find([]string{"agent", "redeploy"})
+	require.NoError(t, err)
+	assert.Same(t, agentRedeployAliasCmd, found)
+	assert.True(t, found.Hidden, "only agent deployment redeploy shows in help")
+
+	for _, name := range []string{"latest", "build", "adapter", "dry-run", "name", "id", "env"} {
+		assert.NotNil(t, found.Flags().Lookup(name), "the alias takes --%s like agent deployment redeploy", name)
+	}
+}
+
+func TestAgentRedeployHiddenAliasReachesTheDeployEndpoint(t *testing.T) {
+	deployments := []agentDeployment{
+		{ID: "dep-xyz", Name: "my-bp", DisplayName: "my-agent", BuildID: "build-1", Status: "active"},
+	}
+	var captured deployTemplateRequest
+	deployed := false
+	capturing := makeRedeployCapturingHandler(t, deployments, &captured)
+	setupAgentRedeployTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/deploy" {
+			deployed = true
+		}
+		capturing.ServeHTTP(w, r)
+	}))
+
+	agentRedeployAliasCmd.SetOut(&bytes.Buffer{})
+	agentRedeployAliasCmd.SetContext(context.Background())
+
+	setAgentTargetName(t, agentRedeployAliasCmd, "my-agent")
+	require.NoError(t, agentRedeployAliasCmd.RunE(agentRedeployAliasCmd, nil))
+	assert.Equal(t, "dep-xyz", captured.DeploymentID)
+	assert.True(t, deployed, "the alias sends the redeploy to /api/v1/deploy")
+}
