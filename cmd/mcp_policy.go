@@ -76,6 +76,7 @@ var mcpPolicies = map[string]mcpPolicy{
 	"agent resume":              {class: mcpWrite},
 	"agent trigger":             {class: mcpWrite},
 	"billing set":               {class: mcpWrite},
+	chatCommandName:             {class: mcpWrite, timeout: mcpLongTimeout},
 	"blueprint build":           {class: mcpWrite, timeout: mcpLongTimeout},
 	"blueprint builds rebuild":  {class: mcpWrite, excludeFlags: []string{"tail"}},
 	"blueprint connect":         {class: mcpWrite, excludeFlags: []string{"no-browser"}},

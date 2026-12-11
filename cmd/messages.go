@@ -144,6 +144,86 @@ func errAgentDeploymentNotFound(target string) error {
 	return fmt.Errorf("no deployment found for %q", target)
 }
 
+func errChatPromptRequired(commandPath string) error {
+	return fmt.Errorf("required: a prompt, for example %s \"What changed today?\"", commandPath)
+}
+
+func errChatOnePrompt(count int) error {
+	return fmt.Errorf("got %d arguments, expected one prompt: quote it so the shell passes it as one argument", count)
+}
+
+func errChatNoLocalSpec() error {
+	return fmt.Errorf("no astropods.yml here, so there is no local agent to chat with: run this in the directory that holds your agent's astropods.yml while %s project start runs it, or name a deployed agent with --name, --id or --env", buildinfo.BinaryName)
+}
+
+func errChatBlueprintNeedsEnv() error {
+	return errors.New("--blueprint picks an agent only with --env: add --env, or name a deployed agent with --name or --id")
+}
+
+func errChatNoLocalWorker(agent string) error {
+	return fmt.Errorf("no local chat is running for %q: start it with %s project start, or name a deployed agent with --name, --id or --env", agent, buildinfo.BinaryName)
+}
+
+func errChatNoConversation(target string) error {
+	return fmt.Errorf("%q did not return a conversation ID, so the message was not sent", target)
+}
+
+func errChatNotRunning(target string) error {
+	return fmt.Errorf("%q is not running, so it cannot answer: see its status with %s agent get --name %q", target, buildinfo.BinaryName, target)
+}
+
+func errChatRefused(target string) error {
+	return fmt.Errorf("you do not have access to chat with %q: its web chat access does not include you", target)
+}
+
+func errChatConnecting(target string) error {
+	return fmt.Errorf("%q is still connecting: try again in a moment", target)
+}
+
+func errChatUnreachable(target string) error {
+	return fmt.Errorf("the chat of %q is unreachable: its messaging service did not answer, so try again in a moment", target)
+}
+
+func errChatConversationFull() error {
+	return errors.New("this conversation is full: leave out --conversation to start a new one")
+}
+
+func errChatConversationNotFound(id string) error {
+	return fmt.Errorf("no conversation %q of yours found on this agent: leave out --conversation to start a new one", id)
+}
+
+func errChatTurnFailed(message string) error {
+	if message == "" {
+		return errors.New("the agent reported an error")
+	}
+	return fmt.Errorf("the agent reported an error: %s", message)
+}
+
+func errChatTurnNoReply() error {
+	return errors.New("the agent ended the turn with no reply, which usually means it failed: see the conversation in web chat, named on stderr")
+}
+
+func errChatNeedsWebChat() error {
+	return errors.New("the agent asked for input that only web chat can show: answer it there, in the conversation named on stderr")
+}
+
+func errChatSilent(window time.Duration) error {
+	return fmt.Errorf("the connection to the agent went silent for %s before its reply finished: try again", window)
+}
+
+func errChatStalled(window time.Duration) error {
+	return fmt.Errorf("the agent sent no reply text for %s, so the command stopped waiting: see the conversation in web chat, named on stderr", window)
+}
+
+func errChatEventTooLarge() error {
+	return errors.New("the agent's stream sent an event over 1 MiB, which this command cannot read: see the reply in web chat, in the conversation named on stderr")
+}
+
+// msgChatConversation names the conversation a chat used, for a follow-up.
+func msgChatConversation(id string) string {
+	return fmt.Sprintf("Conversation %s. Send a follow-up with --conversation %s", id, id)
+}
+
 func errAgentUnknownRestartComponent(component string) error {
 	return fmt.Errorf("unknown component %q — must be: agent", component)
 }
