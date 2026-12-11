@@ -67,6 +67,9 @@ func pollDeploymentPublicURL(ctx context.Context, deploymentID string, at Accoun
 
 	for time.Now().Before(deadline) {
 		dep, err := getAgentDeploymentFull(ctx, deploymentID, at, verbose)
+		if isEnvTokenExpired(err) {
+			return err
+		}
 		if err == nil {
 			messaging := messagingEndpoint(dep.ExternalURLs)
 			if messaging == nil {

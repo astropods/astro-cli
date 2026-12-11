@@ -75,3 +75,9 @@ func GetEnvAccessToken() string {
 	})
 	return envToken
 }
+
+// SetEnvAccessTokenOverride replaces the token read from ASTRO_ACCESS_TOKEN, in tests.
+func SetEnvAccessTokenOverride(token string) {
+	envTokenOnce.Do(func() {})
+	envToken = token
+}
