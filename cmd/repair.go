@@ -36,7 +36,7 @@ func runRepair(w io.Writer, specPath, workingDir string, yes bool) error {
 	var astroSpec *spec.AstroSpec
 	var specErr error
 	if specPath != "" {
-		astroSpec, specErr = spec.ParseSpec(specPath)
+		astroSpec, specErr = parseSpec(specPath)
 	} else {
 		specErr = errNoSpecFile()
 	}
@@ -47,7 +47,7 @@ func runRepair(w io.Writer, specPath, workingDir string, yes bool) error {
 	if specErr != nil {
 		// Check if the old astro.yml filename is present and offer to rename it.
 		oldSpecPath := filepath.Join(workingDir, "astro.yml")
-		if oldSpec, oldErr := spec.ParseSpec(oldSpecPath); oldErr == nil {
+		if oldSpec, oldErr := parseSpec(oldSpecPath); oldErr == nil {
 			targetName := SpecFileAliases[0]
 			targetPath := filepath.Join(workingDir, targetName)
 			fmt.Println()

@@ -223,7 +223,7 @@ func builtinCredentials(specPath, domain, provider string) []add.ProviderVar {
 	if !ok || !p.Cloud {
 		return nil
 	}
-	parsed, err := spec.ParseSpec(specPath)
+	parsed, err := parseSpec(specPath)
 	if err != nil {
 		return nil
 	}

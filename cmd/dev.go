@@ -152,7 +152,7 @@ func readDevProjectName(statePath string, cmd *cobra.Command) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to parse spec: %w", err)
 	}
@@ -343,14 +343,11 @@ func runDevStart(cmd *cobra.Command, args []string) error {
 	fmt.Printf("%s→%s Loading spec: %s\n", colorCyan, colorReset, filepath.Base(specPath))
 
 	// Parse Astro spec
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return fmt.Errorf("failed to parse spec: %w", err)
 	}
 	warnDeprecatedMetaFields(specPath, workingDir)
-	for _, w := range spec.DeprecationWarnings(astroSpec) {
-		fmt.Printf("  %s⚠%s %s\n", colorYellow, colorReset, w)
-	}
 
 	fmt.Printf("%s→%s Agent: %s%s%s\n", colorCyan, colorReset, colorBold, astroSpec.Name, colorReset)
 
@@ -656,7 +653,7 @@ func runDevTrigger(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return fmt.Errorf("failed to parse spec: %w", err)
 	}

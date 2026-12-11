@@ -87,7 +87,7 @@ func maybeAgentCoreDeploy(cmd *cobra.Command, args []string) (handled bool, err 
 		// No local spec: this is a name-based server deploy.
 		return false, nil
 	}
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return false, nil
 	}

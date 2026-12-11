@@ -59,7 +59,7 @@ func validateSpecFile(specPath string) (*spec.AstroSpec, error) {
 	errs = append(errs, schemaValidationErrors(raw, &rootNode)...)
 
 	// Semantic validation (required fields, mutual exclusions, etc.)
-	parsed, semErr := spec.ParseSpec(specPath)
+	parsed, semErr := parseSpec(specPath)
 	if semErr != nil {
 		msg := semErr.Error()
 		line := 0
@@ -75,13 +75,6 @@ func validateSpecFile(specPath string) (*spec.AstroSpec, error) {
 		}
 		fmt.Printf("%s%d error(s) found%s\n\n", colorRed, len(errs), colorReset)
 		return nil, fmt.Errorf("validation failed")
-	}
-
-	// Non-fatal deprecation notices.
-	if parsed != nil {
-		for _, w := range spec.DeprecationWarnings(parsed) {
-			fmt.Printf("  %s⚠%s %s\n", colorYellow, colorReset, w)
-		}
 	}
 
 	return parsed, nil

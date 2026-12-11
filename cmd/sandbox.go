@@ -7,8 +7,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-
-	spec "github.com/astropods/astro-spec"
 )
 
 var sandboxCmd = &cobra.Command{
@@ -59,7 +57,7 @@ func sandboxAgentName(cmd *cobra.Command) (string, error) {
 	if err != nil {
 		return "", errSandboxAgentUnknown(err)
 	}
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return "", errSandboxAgentUnknown(err)
 	}

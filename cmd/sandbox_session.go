@@ -133,7 +133,7 @@ func closeSandboxSessionForProject(cmd *cobra.Command) {
 	if err != nil {
 		return
 	}
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil || astroSpec == nil {
 		return
 	}

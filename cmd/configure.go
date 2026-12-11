@@ -242,7 +242,7 @@ func runConfigure(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return fmt.Errorf("failed to parse spec: %w", err)
 	}
@@ -468,7 +468,7 @@ func runConfigureFlags(cmd *cobra.Command, importFile string, setVals, unsetKeys
 		if err != nil {
 			return err
 		}
-		astroSpec, err := spec.ParseSpec(specPath)
+		astroSpec, err := parseSpec(specPath)
 		if err != nil {
 			return fmt.Errorf("failed to parse spec: %w", err)
 		}
