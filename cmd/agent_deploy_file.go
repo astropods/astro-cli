@@ -3,6 +3,8 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,6 +61,14 @@ func runDeployFile(cmd *cobra.Command, args []string, path string) error {
 		if _, ok := doc.Environments[env]; !ok {
 			return errDeployFileUnknownEnv(env, path, doc.Names())
 		}
+	}
+	readFile := func(rel string) ([]byte, error) { return readDeployFileVariable(dir, rel) }
+	for _, env := range selected {
+		resolved, err := doc.Environments[env].ResolveFiles(readFile)
+		if err != nil {
+			return errDeployFileEnvironment(path, env, err)
+		}
+		doc.Environments[env] = resolved
 	}
 
 	at, verbose, err := cmdAuth(cmd)
@@ -135,10 +145,14 @@ func deployFileEnvironment(cmd *cobra.Command, at AccountToken, verbose bool, bl
 
 	err := runDeployWithRequest(cmd, at, verbose, at.Account, blueprint, displayName, target, req, dryRun, func(tmpl deployTemplateResponse) error {
 		fmt.Fprint(cmd.OutOrStdout(), msgDeployFilePlan(buildDeployPlan(entry, stored, tmpl, build != "", latestBuild))) //nolint:errcheck,gosec
-		for varName, v := range req.Variables {
-			if v.Value != "" && tmpl.Variables[varName].Secret {
-				return errDeployFileSecretLiteral(varName)
+		for varName, v := range entry.Variables {
+			if v.Value == "" || !tmpl.Variables[varName].Secret {
+				continue
 			}
+			if v.File != "" {
+				return errDeployFileSecretFile(varName)
+			}
+			return errDeployFileSecretLiteral(varName)
 		}
 		return nil
 	})
@@ -148,6 +162,21 @@ func deployFileEnvironment(cmd *cobra.Command, at AccountToken, verbose bool, bl
 		}
 	}
 	return err
+}
+
+func readDeployFileVariable(dir, rel string) ([]byte, error) {
+	f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel))) //nolint:gosec // the deploy file names it, inside its own folder
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, deployspec.ErrFileNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck
+	if info, err := f.Stat(); err == nil && info.IsDir() {
+		return nil, errDeployFileVariableIsDir()
+	}
+	return io.ReadAll(io.LimitReader(f, deployspec.MaxVariableFileBytes+1))
 }
 
 // deploymentDisplayNameMaxLength matches astro-server's display name limit.
