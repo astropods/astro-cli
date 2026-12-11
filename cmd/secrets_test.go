@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -248,6 +250,130 @@ func TestSecretCreate_Description(t *testing.T) {
 	vars := received["variables"].([]any)
 	entry := vars[0].(map[string]any)
 	assert.Equal(t, "my description", entry["description"])
+}
+
+// setSecretFlag sets a flag on one of the package-level secrets commands and
+// clears it, Changed included, when the test ends.
+func setSecretFlag(t *testing.T, cmd *cobra.Command, name, value string) {
+	t.Helper()
+	require.NoError(t, cmd.Flags().Set(name, value))
+	t.Cleanup(func() {
+		f := cmd.Flags().Lookup(name)
+		f.Value.Set("") //nolint:errcheck,gosec
+		f.Changed = false
+	})
+}
+
+const testCertificate = "-----BEGIN CERTIFICATE-----\r\nMIIBszCCAVmgAwIBAgIU\r\n-----END CERTIFICATE-----\r\n"
+
+func writeTestCertificate(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "cert.pem")
+	require.NoError(t, os.WriteFile(path, []byte(testCertificate), 0o600))
+	return path
+}
+
+func TestSecretCreate_ValueFromFile(t *testing.T) {
+	var received map[string]any
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		json.NewDecoder(r.Body).Decode(&received) //nolint:errcheck,gosec
+		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,gosec
+			"results": []map[string]any{{"name": "TLS_KEY", "status": "created"}},
+		})
+	}
+	_, setup := secretTestServer(t, handler)
+	setup()
+
+	setSecretFlag(t, secretCreateCmd, "value-from-file", writeTestCertificate(t))
+	secretCreateCmd.SetOut(&bytes.Buffer{})
+	require.NoError(t, runSecretCreate(secretCreateCmd, []string{"TLS_KEY"}))
+
+	entry := received["variables"].([]any)[0].(map[string]any)
+	assert.Equal(t, testCertificate, entry["value"], "the file is sent as written, CRLF included")
+	assert.Equal(t, true, entry["secret"])
+}
+
+func TestSecretUpdate_ValueFromFile(t *testing.T) {
+	var received map[string]any
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			json.NewEncoder(w).Encode(map[string]any{"name": "TLS_KEY", "secret": true}) //nolint:errcheck,gosec
+			return
+		}
+		require.Equal(t, http.MethodPut, r.Method)
+		json.NewDecoder(r.Body).Decode(&received)                                //nolint:errcheck,gosec
+		json.NewEncoder(w).Encode(map[string]any{"message": "variable updated"}) //nolint:errcheck,gosec
+	}
+	_, setup := secretTestServer(t, handler)
+	setup()
+
+	setSecretFlag(t, secretUpdateCmd, "value-from-file", writeTestCertificate(t))
+	buf := &bytes.Buffer{}
+	secretUpdateCmd.SetOut(buf)
+	require.NoError(t, runSecretUpdate(secretUpdateCmd, []string{"TLS_KEY"}))
+
+	assert.Equal(t, testCertificate, received["value"])
+	assert.Contains(t, buf.String(), "Updated secret")
+}
+
+func TestSecretValueFromFile_RefusesUnusableFiles(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.pem")
+	empty := filepath.Join(dir, "empty.pem")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+
+	_, setup := secretTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	})
+	setup()
+
+	files := []struct {
+		name string
+		path string
+		want error
+	}{
+		{name: "a missing file", path: missing, want: errVarFileNotFound("--value-from-file", missing)},
+		{name: "an empty file", path: empty, want: errValueFromFileEmpty(empty)},
+		{name: "a folder", path: dir, want: errVarFileIsDir("--value-from-file", dir)},
+	}
+	commands := []struct {
+		cmd *cobra.Command
+		run func(*cobra.Command, []string) error
+	}{
+		{cmd: secretCreateCmd, run: runSecretCreate},
+		{cmd: secretUpdateCmd, run: runSecretUpdate},
+	}
+	for _, c := range commands {
+		for _, f := range files {
+			t.Run(c.cmd.Name()+" refuses "+f.name, func(t *testing.T) {
+				setSecretFlag(t, c.cmd, "value-from-file", f.path)
+				assert.EqualError(t, c.run(c.cmd, []string{"TLS_KEY"}), f.want.Error())
+			})
+		}
+	}
+}
+
+func TestSecretValueAndValueFromFileAreExclusive(t *testing.T) {
+	for _, sub := range []*cobra.Command{secretCreateCmd, secretUpdateCmd} {
+		t.Run(sub.Name(), func(t *testing.T) {
+			t.Cleanup(func() {
+				rootCmd.SetArgs(nil)
+				for _, name := range []string{"value", "value-from-file"} {
+					f := sub.Flags().Lookup(name)
+					f.Value.Set("") //nolint:errcheck,gosec
+					f.Changed = false
+				}
+			})
+			rootCmd.SetArgs([]string{"secrets", sub.Name(), "TLS_KEY", "--value", "x", "--value-from-file", "key.pem"})
+			err := rootCmd.Execute()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "[value value-from-file] were all set")
+		})
+	}
 }
 
 func TestSecretNameValidation(t *testing.T) {

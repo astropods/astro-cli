@@ -260,7 +260,7 @@ func readVarFiles(flags []string) (map[string]string, error) {
 		if !ok || key == "" || path == "" {
 			return nil, errInvalidVarFromFile(raw)
 		}
-		value, err := readVarFile(key, path)
+		value, err := readVarFile("--var-from-file "+key, path)
 		if err != nil {
 			return nil, err
 		}
@@ -269,33 +269,33 @@ func readVarFiles(flags []string) (map[string]string, error) {
 	return result, nil
 }
 
-func readVarFile(key, path string) (string, error) {
+func readVarFile(flag, path string) (string, error) {
 	f, err := os.Open(path) //nolint:gosec // the user names the file to read
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", errVarFromFileNotFound(key, path)
+		return "", errVarFileNotFound(flag, path)
 	}
 	if err != nil {
-		return "", errReadVarFromFile(key, err)
+		return "", errReadVarFile(flag, err)
 	}
 	defer f.Close() //nolint:errcheck
 	info, err := f.Stat()
 	if err != nil {
-		return "", errReadVarFromFile(key, err)
+		return "", errReadVarFile(flag, err)
 	}
 	if info.IsDir() {
-		return "", errVarFromFileIsDir(key, path)
+		return "", errVarFileIsDir(flag, path)
 	}
 	// Read past the cap rather than trust info.Size(): a pipe such as <(...)
 	// reports size 0.
 	data, err := io.ReadAll(io.LimitReader(f, maxVarFileSize+1))
 	if err != nil {
-		return "", errReadVarFromFile(key, err)
+		return "", errReadVarFile(flag, err)
 	}
 	if len(data) > maxVarFileSize {
-		return "", errVarFromFileTooLarge(key, path, maxVarFileSize)
+		return "", errVarFileTooLarge(flag, path, maxVarFileSize)
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return "", errVarFromFileNotText(key, path)
+		return "", errVarFileNotText(flag, path)
 	}
 	// Editors on Windows can add a byte-order mark, and PEM parsers then can't find
 	// the BEGIN line. The web deploy form drops it too.
