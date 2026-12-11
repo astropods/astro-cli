@@ -127,6 +127,130 @@ environments:
 	assert.Equal(t, "env-staging", deploys[0]["target"].(map[string]any)["environment_id"])
 }
 
+func TestDeployFileSendsAVariableFileAsWritten(t *testing.T) {
+	const cert = "-----BEGIN CERTIFICATE-----\r\nMIIBszCCAVmgAwIBAgIU\r\n-----END CERTIFICATE-----\r\n"
+	fake := setupEnvTest(t)
+	path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_CERT: {file: certs/tls.crt}}}}\n")
+	require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(path), "certs"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "certs", "tls.crt"), []byte(cert), 0o600))
+	setDeployFlags(t, "file", path)
+
+	out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+	require.NoError(t, err)
+	templates := finalizedTemplates(fake.bodyLog[deployFileTemplatePath])
+	require.Len(t, templates, 1)
+	assert.Equal(t, map[string]any{"TLS_CERT": map[string]any{"value": cert}}, templates[0]["variables"],
+		"the file is read beside the deploy file and sent byte for byte, CRLF and trailing newline included")
+	assert.Contains(t, out, "TLS_CERT (file certs/tls.crt)", "the plan names the file, as it names a ref")
+}
+
+func TestDeployFileReadsFilesOnlyForTheEnvironmentsItDeploys(t *testing.T) {
+	fake := setupEnvTest(t)
+	setDeployFlags(t, "file", writeDeployFileProject(t, `
+spec: deploy/v1
+environments:
+  main: { variables: { REGION: eu } }
+  staging: { variables: { TLS_CERT: { file: missing.crt } } }
+`), "env", "main")
+
+	_, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+	require.NoError(t, err, "staging isn't deployed, so its missing file doesn't block main")
+	assert.Len(t, fake.bodyLog["POST /api/v1/deploy"], 1)
+}
+
+func TestDeployFileRefusesAVariableFileForASecret(t *testing.T) {
+	const key = "-----BEGIN KEY-----\n"
+	cases := []struct {
+		name  string
+		write bool
+	}{
+		{name: "a secret's file is never sent", write: true},
+		{name: "a missing secret file gets the secret error, not file not found", write: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := setupEnvTest(t)
+			fake.templateVars = map[string]any{"TLS_KEY": map[string]any{"secret": true}}
+			path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_KEY: {file: key.pem}}}}\n")
+			if tc.write {
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "key.pem"), []byte(key), 0o600))
+			}
+			setDeployFlags(t, "file", path)
+
+			out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+			require.EqualError(t, err, errDeployFileFailed([]string{"main"}, 1).Error())
+			assert.Contains(t, out, msgDeployFileEnvironmentFailed("main", errDeployFileSecretFile("TLS_KEY")))
+			assert.False(t, fake.called("POST /api/v1/deploy"))
+			for _, body := range fake.bodyLog[deployFileTemplatePath] {
+				assert.Nil(t, body["variables"], "the template is asked before the file is read, so TLS_KEY is never sent")
+			}
+		})
+	}
+}
+
+func TestDeployFileFailsAnEnvironmentWhoseFileCantBeRead(t *testing.T) {
+	cases := []struct {
+		name    string
+		file    string
+		setup   func(t *testing.T, dir string)
+		wantMsg string
+	}{
+		{
+			name:    "a missing file",
+			file:    "certs/tls.crt",
+			wantMsg: "variable TLS_CERT: certs/tls.crt: file not found",
+		},
+		{
+			name:    "a directory",
+			file:    "certs",
+			setup:   func(t *testing.T, dir string) { require.NoError(t, os.Mkdir(filepath.Join(dir, "certs"), 0o750)) },
+			wantMsg: "variable TLS_CERT: certs: is a directory, not a file",
+		},
+		{
+			name: "a link out of the folder",
+			file: "tls.crt",
+			setup: func(t *testing.T, dir string) {
+				outside := filepath.Join(t.TempDir(), "id_rsa")
+				require.NoError(t, os.WriteFile(outside, []byte("private\n"), 0o600))
+				require.NoError(t, os.Symlink(outside, filepath.Join(dir, "tls.crt")))
+			},
+			wantMsg: "variable TLS_CERT: tls.crt: path escapes from parent",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := setupEnvTest(t)
+			path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_CERT: {file: "+tc.file+"}}}}\n")
+			if tc.setup != nil {
+				tc.setup(t, filepath.Dir(path))
+			}
+			setDeployFlags(t, "file", path)
+
+			out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+			require.EqualError(t, err, errDeployFileFailed([]string{"main"}, 1).Error())
+			assert.Contains(t, out, "main: "+tc.wantMsg)
+			assert.Len(t, fake.bodyLog[deployFileTemplatePath], 1, "only the template call that checks for secrets")
+			assert.False(t, fake.called("POST /api/v1/deploy"))
+		})
+	}
+}
+
+func TestDeployFileFollowsALinkInsideTheFolder(t *testing.T) {
+	const cert = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIU\n-----END CERTIFICATE-----\n"
+	fake := setupEnvTest(t)
+	path := writeDeployFileProject(t, "spec: deploy/v1\nenvironments: {main: {variables: {TLS_CERT: {file: current.crt}}}}\n")
+	dir := filepath.Dir(path)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls-2026.crt"), []byte(cert), 0o600))
+	require.NoError(t, os.Symlink("tls-2026.crt", filepath.Join(dir, "current.crt")))
+	setDeployFlags(t, "file", path)
+
+	_, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+	require.NoError(t, err)
+	templates := finalizedTemplates(fake.bodyLog[deployFileTemplatePath])
+	require.Len(t, templates, 1)
+	assert.Equal(t, map[string]any{"TLS_CERT": map[string]any{"value": cert}}, templates[0]["variables"])
+}
+
 func TestDeployFileRemovesOnlyTheEnvironmentItCreatedWhenTheDeployFails(t *testing.T) {
 	cases := []struct {
 		name        string

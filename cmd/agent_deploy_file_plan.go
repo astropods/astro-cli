@@ -301,9 +301,12 @@ func sizeRange(min, max *deployTemplateSize, get func(*deployTemplateSize) strin
 func variableNames(vars map[string]deployspec.Variable) string {
 	names := make([]string, 0, len(vars))
 	for _, name := range sortedKeys(vars) {
-		if vars[name].Ref != "" {
+		switch {
+		case vars[name].Ref != "":
 			names = append(names, name+" (ref "+vars[name].Ref+")")
-		} else {
+		case vars[name].File != "":
+			names = append(names, name+" (file "+vars[name].File+")")
+		default:
 			names = append(names, name)
 		}
 	}

@@ -446,6 +446,23 @@ func runBlueprintDeploy(cmd *cobra.Command, args []string) error {
 	return runDeployWithRequest(cmd, at, verbose, publisher, name, displayName, environment, req, dryRun, nil)
 }
 
+func postDeployTemplate(cmd *cobra.Command, at AccountToken, verbose bool, publisher, name string, req deployTemplateRequest) (deployTemplateResponse, error) {
+	u := apiPath(blueprintBaseURL(), publisher, "agents", name, "deployment-template")
+	var tmplResp deployTemplateResponse
+	if status, err := apiCall(cmd.Context(), http.MethodPost, u, req, at.Token, verbose, &tmplResp); err != nil {
+		if isNotFound(status, err) {
+			return tmplResp, notFoundFromTemplateErr(err, publisher, name, req.Build, publisher == at.Account)
+		}
+		if status == http.StatusForbidden {
+			if clusterErr := clusterNotAvailableFromErr(err); clusterErr != nil {
+				return tmplResp, clusterErr
+			}
+		}
+		return tmplResp, err
+	}
+	return tmplResp, nil
+}
+
 // runDeployWithRequest handles the template POST → validation → deploy POST flow.
 // Shared by blueprint deploy and agent deployment redeploy; set req.DeploymentID to retarget an existing deployment.
 // displayName is patched into template.target.display_name before the deploy POST when non-empty,
@@ -470,17 +487,8 @@ func runDeployWithRequest(cmd *cobra.Command, at AccountToken, verbose bool, pub
 	// the only deploy-time integrity check, so we always request it here.
 	req.Finalize = true
 
-	u := apiPath(blueprintBaseURL(), publisher, "agents", name, "deployment-template")
-	var tmplResp deployTemplateResponse
-	if status, err := apiCall(cmd.Context(), http.MethodPost, u, req, at.Token, verbose, &tmplResp); err != nil {
-		if isNotFound(status, err) {
-			return notFoundFromTemplateErr(err, publisher, name, req.Build, publisher == at.Account)
-		}
-		if status == http.StatusForbidden {
-			if clusterErr := clusterNotAvailableFromErr(err); clusterErr != nil {
-				return clusterErr
-			}
-		}
+	tmplResp, err := postDeployTemplate(cmd, at, verbose, publisher, name, req)
+	if err != nil {
 		return err
 	}
 
