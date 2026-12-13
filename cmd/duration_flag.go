@@ -76,3 +76,36 @@ func isDecimal(s string) bool {
 // String and Type match pflag's duration flag, so GetDuration reads this one.
 func (d *daysDuration) String() string { return time.Duration(*d).String() }
 func (d *daysDuration) Type() string   { return "duration" }
+
+// parseLogsUntil reads an --until value: an RFC3339 timestamp, with or without
+// a fraction, or a duration before now in --since's syntax.
+func parseLogsUntil(value string, now time.Time) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t, nil
+	}
+	var ago daysDuration
+	if err := ago.Set(value); err != nil {
+		if looksLikeDate(value) {
+			return time.Time{}, errRFC3339TimeFlag("until", value)
+		}
+		return time.Time{}, errLogsUntilInvalid(value)
+	}
+	if ago < 0 {
+		return time.Time{}, errLogsUntilNegative(time.Duration(ago))
+	}
+	return now.Add(-time.Duration(ago)), nil
+}
+
+// looksLikeDate reports whether s starts like an RFC3339 date ("2026-"), so a
+// typo in a timestamp gets the timestamp error rather than the duration one.
+func looksLikeDate(s string) bool {
+	if len(s) < 5 || s[4] != '-' {
+		return false
+	}
+	for _, r := range s[:4] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}

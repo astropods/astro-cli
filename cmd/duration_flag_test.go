@@ -69,3 +69,36 @@ func TestDaysDurationFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 7*24*time.Hour, got, "GetDuration reads a daysDuration as a duration flag")
 }
+
+func TestParseLogsUntil(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name    string
+		in      string
+		want    time.Time
+		wantErr error
+	}{
+		{name: "a duration ago", in: "1h", want: now.Add(-time.Hour)},
+		{name: "days ago, as --since takes them", in: "2d", want: now.Add(-48 * time.Hour)},
+		{name: "zero is now", in: "0s", want: now},
+		{name: "a timestamp", in: "2026-01-02T14:00:00Z", want: time.Date(2026, 1, 2, 14, 0, 0, 0, time.UTC)},
+		{name: "a printed line's timestamp with nanoseconds", in: "2026-01-02T14:00:00.123456789Z", want: time.Date(2026, 1, 2, 14, 0, 0, 123456789, time.UTC)},
+		{name: "a timestamp with an offset", in: "2026-01-02T16:00:00+02:00", want: time.Date(2026, 1, 2, 14, 0, 0, 0, time.UTC)},
+		{name: "a negative duration", in: "-1h", wantErr: errLogsUntilNegative(-time.Hour)},
+		{name: "a malformed timestamp", in: "2026-13-02T14:00:00Z", wantErr: errRFC3339TimeFlag("until", "2026-13-02T14:00:00Z")},
+		{name: "a date with no time", in: "2026-01-02", wantErr: errRFC3339TimeFlag("until", "2026-01-02")},
+		{name: "neither", in: "yesterday", wantErr: errLogsUntilInvalid("yesterday")},
+		{name: "empty", in: "", wantErr: errLogsUntilInvalid("")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseLogsUntil(tc.in, now)
+			if tc.wantErr != nil {
+				require.EqualError(t, err, tc.wantErr.Error())
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, tc.want.Equal(got), "got %s, want %s", got, tc.want)
+		})
+	}
+}

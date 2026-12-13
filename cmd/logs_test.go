@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,9 +62,9 @@ func TestPrintLogs_NoTimestampOmitsIt(t *testing.T) {
 
 func TestPrintLogs_EmptyArrayPrintsNothing(t *testing.T) {
 	var buf bytes.Buffer
-	printed, err := printLogs(&buf, strings.NewReader(`[]`))
+	page, err := printLogs(&buf, strings.NewReader(`[]`))
 	require.NoError(t, err)
-	assert.Zero(t, printed)
+	assert.Equal(t, logPage{}, page)
 	assert.Empty(t, buf.String(), "the caller writes the empty-result hint to stderr")
 }
 
@@ -73,4 +74,19 @@ func TestPrintLogs_InvalidJSON(t *testing.T) {
 	if _, err := printLogs(&buf, body); err == nil {
 		t.Fatal("expected error for invalid JSON, got nil")
 	}
+}
+
+func TestPrintLogs_DescribesThePage(t *testing.T) {
+	body := strings.NewReader(`[
+		{"timestamp":"2026-04-13T10:00:00.25Z","level":"INFO","message":"first"},
+		{"timestamp":"","level":"INFO","message":"no timestamp"},
+		{"timestamp":"2026-04-13T12:00:00+02:00","level":"INFO","message":"latest, in another zone"},
+		{"timestamp":"2026-04-13T10:30:00Z","level":"INFO","message":"last but not latest"}
+	]`)
+	var buf bytes.Buffer
+	page, err := printLogs(&buf, body)
+	require.NoError(t, err)
+	assert.Equal(t, 4, page.Count)
+	assert.Equal(t, "2026-04-13T10:00:00.25Z", page.First, "the first line's timestamp is kept as written so it pastes into --until")
+	assert.True(t, page.Latest.Equal(time.Date(2026, 4, 13, 10, 30, 0, 0, time.UTC)), "latest is %s", page.Latest)
 }

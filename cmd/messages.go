@@ -2293,7 +2293,10 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 	return b.String()
 }
 
-func msgNoLogsFound(window time.Duration) string {
+func msgNoLogsFound(window time.Duration, until time.Time) string {
+	if !until.IsZero() {
+		return fmt.Sprintf("No logs found from %s ago until %s. Widen the window with --since.", formatLogWindow(window), formatLogTime(until))
+	}
 	if window >= 24*time.Hour {
 		return fmt.Sprintf("No logs found in the last %s.", formatLogWindow(window))
 	}
@@ -2322,8 +2325,43 @@ func msgTelemetryNotice(binary string) string {
 	return "Notice: Astropods collects anonymous usage data to improve the CLI.\nRun `" + binary + " settings update --telemetry off` to opt out.\n"
 }
 
-func msgLogsCapped(lines int, window time.Duration) string {
-	return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
+// formatLogTime writes a time the way the server writes log timestamps, so a
+// value the CLI prints pastes back into --until.
+func formatLogTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func msgLogsCapped(lines int, window time.Duration, until time.Time, first string) string {
+	var msg string
+	if until.IsZero() {
+		msg = fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
+	} else {
+		msg = fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s ago may be missing.", lines, formatLogTime(until), formatLogWindow(window))
+	}
+	if first == "" {
+		return msg
+	}
+	return msg + fmt.Sprintf(" To read them, rerun with --since %s --until %s.", formatLogWindow(window), first)
+}
+
+func msgLogsUntilIgnored() string {
+	return "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines."
+}
+
+func errLogsUntilInvalid(value string) error {
+	return fmt.Errorf("--until %q is neither a duration such as 1h or 2d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", value)
+}
+
+func errLogsUntilNegative(ago time.Duration) error {
+	return fmt.Errorf("--until must not be a negative duration, got %s", formatLogWindow(ago))
+}
+
+func errLogsUntilWithTail() error {
+	return errors.New("--until cannot be used with --tail, which streams from now")
+}
+
+func errLogsUntilNotAfterSince(since time.Duration, until time.Time) error {
+	return fmt.Errorf("--until %s is not after the window's start, %s ago: widen --since to reach before it", formatLogTime(until), formatLogWindow(since))
 }
 
 func errInvalidDuration(value string) error {

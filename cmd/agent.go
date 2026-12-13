@@ -129,7 +129,8 @@ func init() {
 	agentLogsCmd.Flags().Var(&since, "since", fmt.Sprintf("How far back to read, for example 2h or 7d. Returns at most the newest %d lines in that window", agentLogsTailLines))
 	// String keeps Go's format so GetDuration can re-parse it; only the displayed default is shortened.
 	agentLogsCmd.Flags().Lookup("since").DefValue = formatLogWindow(agentLogsDefaultWindow)
-	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since")
+	agentLogsCmd.Flags().String("until", "", "Read logs up to this point instead of now: a duration ago in --since's syntax (--since 2h --until 1h, both from now) or an RFC3339 timestamp such as a printed line's. Pages back only where the cluster stores logs in Loki; other clusters return the pod's newest lines")
+	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since or --until")
 }
 
 type agentDeployment struct {
@@ -693,6 +694,19 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	if window < time.Second {
 		return errLogsSinceTooShort(window)
 	}
+	now := time.Now()
+	var until time.Time
+	if untilValue, _ := cmd.Flags().GetString("until"); cmd.Flags().Changed("until") {
+		if tail {
+			return errLogsUntilWithTail()
+		}
+		if until, err = parseLogsUntil(untilValue, now); err != nil {
+			return err
+		}
+		if !until.After(now.Add(-window)) {
+			return errLogsUntilNotAfterSince(window, until)
+		}
+	}
 
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {
@@ -767,7 +781,10 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	q := url.Values{}
 	q.Set("workload", workload)
 	q.Set("container", container)
-	q.Set("since", time.Now().UTC().Add(-window).Format(time.RFC3339))
+	q.Set("since", now.UTC().Add(-window).Format(time.RFC3339))
+	if !until.IsZero() {
+		q.Set("until", formatLogTime(until))
+	}
 	// Page backwards from now: the server's default direction is forward, which
 	// returns the *oldest* lines in the window. On a chatty container that hides
 	// whatever just happened, which is the reason to run this command at all.
@@ -784,15 +801,20 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	printed, err := printLogs(w, bytes.NewReader(raw))
+	page, err := printLogs(w, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
 	switch {
-	case printed == 0:
-		fmt.Fprintln(cmd.ErrOrStderr(), msgNoLogsFound(window)) //nolint:errcheck,gosec
-	case printed >= agentLogsTailLines:
-		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsCapped(agentLogsTailLines, window)) //nolint:errcheck,gosec
+	case !until.IsZero() && page.Latest.After(until):
+		// Only Loki honors until. The Kubernetes fallback returns the pod's newest
+		// lines, so a line past until means this cluster ignored it, and paging
+		// back from the first line would repeat this page.
+		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsUntilIgnored()) //nolint:errcheck,gosec
+	case page.Count == 0:
+		fmt.Fprintln(cmd.ErrOrStderr(), msgNoLogsFound(window, until)) //nolint:errcheck,gosec
+	case page.Count >= agentLogsTailLines:
+		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsCapped(agentLogsTailLines, window, until, page.First)) //nolint:errcheck,gosec
 	}
 	return nil
 }
