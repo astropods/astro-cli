@@ -96,8 +96,7 @@ func parseLogsUntil(value string, now time.Time) (time.Time, error) {
 	return now.Add(-time.Duration(ago)), nil
 }
 
-// looksLikeDate reports whether s starts like an RFC3339 date ("2026-"), so a
-// typo in a timestamp gets the timestamp error rather than the duration one.
+// looksLikeDate reports whether s starts like an RFC3339 date, such as "2026-".
 func looksLikeDate(s string) bool {
 	if len(s) < 5 || s[4] != '-' {
 		return false

@@ -23,10 +23,8 @@ func (e *logEntry) parts() (ts, level, msg string) {
 
 // logPage describes the lines printLogs printed, for the hints that follow them.
 type logPage struct {
-	// Count is how many lines it printed.
 	Count int
-	// First is the first line's timestamp as the server wrote it, so a hint can
-	// offer it to --until. The server sends lines oldest first.
+	// First is the oldest line's timestamp as the server wrote it.
 	First string
 	// Latest is the latest timestamp that parses as RFC3339, or zero if none does.
 	Latest time.Time

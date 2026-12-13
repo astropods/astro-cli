@@ -124,6 +124,8 @@ func TestMsgLogsCapped(t *testing.T) {
 		{"no timestamp offers no rerun", 7 * 24 * time.Hour, time.Time{}, "", "Showed the newest 500 lines, so older lines in the last 7d may be missing."},
 		{"the first line's time is offered to --until", 2 * time.Hour, time.Time{}, "2026-01-02T14:00:00.123456789Z", "Showed the newest 500 lines, so older lines in the last 2h may be missing. To read them, rerun with --since 2h --until 2026-01-02T14:00:00.123456789Z."},
 		{"with --until it names the window's end", 2 * time.Hour, until, "2026-01-02T14:30:00Z", "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2h ago may be missing. To read them, rerun with --since 2h --until 2026-01-02T14:30:00Z."},
+		{"a zoned first line is offered in UTC", 2 * time.Hour, until, "2026-01-02T09:30:00.5-05:00", "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2h ago may be missing. To read them, rerun with --since 2h --until 2026-01-02T14:30:00.5Z."},
+		{"an unparseable first line is offered as written", 2 * time.Hour, time.Time{}, "10:00", "Showed the newest 500 lines, so older lines in the last 2h may be missing. To read them, rerun with --since 2h --until 10:00."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -781,7 +781,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	q := url.Values{}
 	q.Set("workload", workload)
 	q.Set("container", container)
-	q.Set("since", now.UTC().Add(-window).Format(time.RFC3339))
+	q.Set("since", formatLogTime(now.Add(-window)))
 	if !until.IsZero() {
 		q.Set("until", formatLogTime(until))
 	}
@@ -807,9 +807,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	}
 	switch {
 	case !until.IsZero() && page.Latest.After(until):
-		// Only Loki honors until. The Kubernetes fallback returns the pod's newest
-		// lines, so a line past until means this cluster ignored it, and paging
-		// back from the first line would repeat this page.
+		// A line past until comes from the Kubernetes fallback, which ignores until.
 		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsUntilIgnored()) //nolint:errcheck,gosec
 	case page.Count == 0:
 		fmt.Fprintln(cmd.ErrOrStderr(), msgNoLogsFound(window, until)) //nolint:errcheck,gosec

@@ -2325,8 +2325,7 @@ func msgTelemetryNotice(binary string) string {
 	return "Notice: Astropods collects anonymous usage data to improve the CLI.\nRun `" + binary + " settings update --telemetry off` to opt out.\n"
 }
 
-// formatLogTime writes a time the way the server writes log timestamps, so a
-// value the CLI prints pastes back into --until.
+// formatLogTime writes a time in the format --until and the server read.
 func formatLogTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
@@ -2340,6 +2339,9 @@ func msgLogsCapped(lines int, window time.Duration, until time.Time, first strin
 	}
 	if first == "" {
 		return msg
+	}
+	if t, err := time.Parse(time.RFC3339, first); err == nil {
+		first = formatLogTime(t)
 	}
 	return msg + fmt.Sprintf(" To read them, rerun with --since %s --until %s.", formatLogWindow(window), first)
 }

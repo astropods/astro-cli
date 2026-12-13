@@ -644,8 +644,6 @@ func TestAgentLogs(t *testing.T) {
 		fullPage[i] = `{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}`
 	}
 	fullPagePayload := "[" + strings.Join(fullPage, ",") + "]"
-	// An --until an hour back, with a fraction as a printed line has one. The
-	// fake server holds lines from 2026-01-01 and from now, either side of it.
 	untilTime := time.Now().UTC().Add(-time.Hour).Truncate(time.Second).Add(500 * time.Millisecond)
 	untilStamp := untilTime.Format(time.RFC3339Nano)
 	nowLine := fmt.Sprintf(`{"timestamp":%q,"level":"","message":"agent started"}`, time.Now().UTC().Format(time.RFC3339Nano))
