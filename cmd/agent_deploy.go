@@ -141,7 +141,8 @@ var blueprintDeployCmd = &cobra.Command{
 
 Name a blueprint that another account publishes as <account>/<name>. A bare
 <name> is a blueprint in the active account. With no argument, deploy the
-blueprint in the current directory's astropods.yml.
+blueprint in astropods/astropods.yml, else in the current directory's
+astropods.yml.
 
 With -f astropods.deploy.yml, deploy each environment the file declares, for
 the blueprint in the astropods.yml beside it. An environment that holds an

@@ -66,7 +66,7 @@ Reports all schema violations and semantic errors.`,
 func init() {
 	rootCmd.AddCommand(specCmd)
 
-	specCmd.PersistentFlags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
+	specCmd.PersistentFlags().StringP("file", "f", "", "Path to spec file (default: astropods/astropods.yml, else astropods.yml)")
 
 	repairCmd.Flags().BoolP("yes", "y", false, "Update all outdated files without prompting")
 	specCmd.AddCommand(repairCmd)

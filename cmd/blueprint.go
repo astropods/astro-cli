@@ -158,7 +158,7 @@ var blueprintSetCmd = &cobra.Command{
 
 // registerPushFlags adds push flags to any command that invokes runPush.
 func registerPushFlags(cmd *cobra.Command) {
-	cmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
+	cmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods/astropods.yml, else astropods.yml)")
 	cmd.Flags().Bool("no-build", false, "Skip building the image before pushing")
 	cmd.Flags().Bool("allow-dirty", false, "Push even when blueprint is built from uncommitted changes")
 	cmd.Flags().StringP("visibility", "V", "", "Set visibility: public or private")
@@ -190,7 +190,7 @@ func init() {
 	registerConnectFlags(blueprintCreateCmd)
 	blueprintSetCmd.Flags().StringP("visibility", "V", "", "Set visibility: public or private")
 	registerPushFlags(blueprintPushCmd)
-	blueprintBuildCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
+	blueprintBuildCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods/astropods.yml, else astropods.yml)")
 
 	// Top-level aliases
 	topLevelBuildCmd := &cobra.Command{
@@ -200,7 +200,7 @@ func init() {
 		Args:  optionalValidAgentName,
 		RunE:  runBlueprintBuild,
 	}
-	topLevelBuildCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
+	topLevelBuildCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods/astropods.yml, else astropods.yml)")
 	rootCmd.AddCommand(topLevelBuildCmd)
 
 	topLevelPushCmd := &cobra.Command{

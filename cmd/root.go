@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -153,26 +152,15 @@ func configureDependencyLogging() {
 	logrus.SetLevel(logrus.ErrorLevel)
 }
 
-// SpecFileAliases are filenames checked in order when the user does not pass --file.
+// SpecFileAliases are filenames checked in order, in astropods/ and then the
+// project directory, when the user does not pass --file.
 var SpecFileAliases = []string{"astropods.yml", "astropods.yaml", "astroai.yml", "astro.yml"}
 
-// resolveSpecPath returns the path to the spec file. If specFile is non-empty
-// it is used directly (relative paths are joined with workingDir). Otherwise
-// the first existing file from SpecFileAliases in workingDir is returned.
+// resolveSpecPath returns the spec path resolveProjectFiles finds for
+// workingDir.
 func resolveSpecPath(specFile, workingDir string) (string, error) {
-	if specFile != "" {
-		if filepath.IsAbs(specFile) {
-			return specFile, nil
-		}
-		return filepath.Join(workingDir, specFile), nil
-	}
-	for _, name := range SpecFileAliases {
-		path := filepath.Join(workingDir, name)
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		}
-	}
-	return "", errNoSpecFile()
+	files, err := resolveProjectFiles(specFile, workingDir, os.Stderr)
+	return files.SpecPath, err
 }
 
 // resolveSpecPathAndCwd resolves the spec path and also returns the working directory.

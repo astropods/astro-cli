@@ -95,7 +95,7 @@ Jobs with a startup trigger run once after the services start. Use
 Use -b/--background to start in the background and exit immediately.`
 
 	addEnvFileFlags(devTriggerCmd)
-	devTriggerCmd.Flags().StringP("file", "f", "", "Path to the agent spec (default: astropods.yml in the current directory)")
+	devTriggerCmd.Flags().StringP("file", "f", "", "Path to the agent spec (default: astropods.yml in astropods/, else in the current directory)")
 	devTriggerCmd.Flags().Bool("rebuild", false, "Rebuild the job's container without cache before running it")
 
 	// Flags on both devCmd and devStartCmd
@@ -148,7 +148,7 @@ func readDevProjectName(statePath string, cmd *cobra.Command) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to get working directory: %w", err)
 	}
-	specPath, err := resolveSpecPath(flagString(cmd, "file"), workingDir)
+	specPath, err := resolveSpecPath("", workingDir)
 	if err != nil {
 		return "", err
 	}

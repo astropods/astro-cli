@@ -24,16 +24,6 @@ import (
 // the evaluation document, mirroring SpecFileAliases.
 var evaluationFilenameAliases = []string{"EVALUATION.yaml", "EVALUATION.yml"}
 
-func resolveEvaluationPath(workingDir string) (string, error) {
-	for _, name := range evaluationFilenameAliases {
-		path := filepath.Join(workingDir, name)
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		}
-	}
-	return "", errNoEvaluationFile()
-}
-
 // evalServerURLOverride is set in tests to redirect API calls to a test server.
 var evalServerURLOverride string
 
@@ -52,7 +42,7 @@ var evalCmd = &cobra.Command{
 var evalPushCmd = &cobra.Command{
 	Use:   "push [name]",
 	Short: "Activate the agent's EVALUATION.yaml as its evaluation set",
-	Long:  "Reads EVALUATION.yaml (or EVALUATION.yml) beside astropods.yml and activates it as the agent's evaluation set on the server. This does not build or push a container image.",
+	Long:  "Reads EVALUATION.yaml (or EVALUATION.yml) from astropods/, else the project directory, and activates it as the agent's evaluation set on the server. This does not build or push a container image.",
 	Args:  optionalValidAgentName,
 	RunE:  runEvalPush,
 }
@@ -60,7 +50,7 @@ var evalPushCmd = &cobra.Command{
 var evalValidateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Validate EVALUATION.yaml without activating it",
-	Long:  "Reads EVALUATION.yaml (or EVALUATION.yml) beside astropods.yml and validates it locally, without contacting the server.",
+	Long:  "Reads EVALUATION.yaml (or EVALUATION.yml) from astropods/, else the project directory, and validates it locally, without contacting the server.",
 	Args:  cobra.NoArgs,
 	RunE:  runEvalValidate,
 }
@@ -111,8 +101,8 @@ func init() {
 	evalCmd.AddCommand(evalStatusCmd)
 	evalCmd.AddCommand(evalRunCmd)
 	evalCmd.AddCommand(evalReviewCmd)
-	evalPushCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
-	evalValidateCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
+	evalPushCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods/astropods.yml, else astropods.yml)")
+	evalValidateCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods/astropods.yml, else astropods.yml)")
 	evalGetCmd.Flags().Bool("json", false, "Print raw JSON output")
 	registerAgentTargetFlags(evalStatusCmd)
 	evalStatusCmd.Flags().Bool("json", false, "Print raw JSON output")
@@ -149,12 +139,12 @@ type evalSummaryResponse struct {
 }
 
 func runEvalPush(cmd *cobra.Command, args []string) error {
-	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
+	files, err := resolveProjectFilesFromCwd(flagString(cmd, "file"))
 	if err != nil {
 		return err
 	}
 
-	name, err := resolveEvalAgentName(specPath, args)
+	name, err := resolveEvalAgentName(files.SpecPath, args)
 	if err != nil {
 		return err
 	}
@@ -164,8 +154,7 @@ func runEvalPush(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	workingDir := filepath.Dir(specPath)
-	evaluationYAML, promptFiles, err := loadEvaluationDocument(workingDir)
+	evaluationYAML, promptFiles, err := loadEvaluationDocument(files.EvaluationPath)
 	if err != nil {
 		return err
 	}
@@ -195,13 +184,12 @@ func runEvalPush(cmd *cobra.Command, args []string) error {
 }
 
 func runEvalValidate(cmd *cobra.Command, _ []string) error {
-	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
+	files, err := resolveProjectFilesFromCwd(flagString(cmd, "file"))
 	if err != nil {
 		return err
 	}
 
-	workingDir := filepath.Dir(specPath)
-	evaluationYAML, promptFiles, err := loadEvaluationDocument(workingDir)
+	evaluationYAML, promptFiles, err := loadEvaluationDocument(files.EvaluationPath)
 	if err != nil {
 		return err
 	}
@@ -610,12 +598,12 @@ func specFileBlueprintName(specPath string) (string, error) {
 	return name, nil
 }
 
-// loadEvaluationDocument reads the evaluation document from workingDir and
-// resolves every referenced prompt_file into a path→contents map.
-func loadEvaluationDocument(workingDir string) (evaluationYAML string, promptFiles map[string]string, err error) {
-	path, err := resolveEvaluationPath(workingDir)
-	if err != nil {
-		return "", nil, err
+// loadEvaluationDocument reads the evaluation document at path and resolves
+// every referenced prompt_file, relative to the document's folder, into a
+// path→contents map. An empty path means there is no evaluation document.
+func loadEvaluationDocument(path string) (evaluationYAML string, promptFiles map[string]string, err error) {
+	if path == "" {
+		return "", nil, errNoEvaluationFile()
 	}
 	data, readErr := os.ReadFile(path) //nolint:gosec
 	if readErr != nil {
@@ -636,7 +624,7 @@ func loadEvaluationDocument(workingDir string) (evaluationYAML string, promptFil
 		if evaluator.PromptFile == "" || promptFiles[evaluator.PromptFile] != "" {
 			continue
 		}
-		contents, err := os.ReadFile(filepath.Join(workingDir, evaluator.PromptFile)) //nolint:gosec
+		contents, err := os.ReadFile(filepath.Join(filepath.Dir(path), evaluator.PromptFile)) //nolint:gosec
 		if err != nil {
 			return "", nil, fmt.Errorf("failed to read prompt_file %q: %w", evaluator.PromptFile, err)
 		}
