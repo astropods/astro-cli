@@ -117,22 +117,25 @@ func TestMsgContainerRestartWarning(t *testing.T) {
 func TestMsgLogsCapped(t *testing.T) {
 	start := time.Date(2026, 1, 2, 13, 0, 0, 0, time.UTC)
 	until := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	latest := time.Date(2026, 1, 2, 14, 45, 0, 0, time.UTC)
 	cases := []struct {
 		name       string
 		lastWindow time.Duration
 		until      time.Time
 		oldest     time.Time
+		latest     time.Time
 		want       string
 	}{
-		{"no timestamp offers no rerun", 7 * 24 * time.Hour, time.Time{}, time.Time{}, "Showed the newest 500 lines, so older lines in the last 7d may be missing."},
-		{"the rerun fixes the window's start", 2 * time.Hour, time.Time{}, time.Date(2026, 1, 2, 14, 0, 0, 123456789, time.UTC), "Showed the newest 500 lines, so older lines in the last 2h may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:00:00.123456789Z."},
-		{"with --until it names the window's ends", 0, until, time.Date(2026, 1, 2, 14, 30, 0, 0, time.UTC), "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2026-01-02T13:00:00Z may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:30:00Z."},
-		{"a zoned oldest line is offered in UTC", 0, until, time.Date(2026, 1, 2, 9, 30, 0, 500_000_000, time.FixedZone("", -5*3600)), "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2026-01-02T13:00:00Z may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:30:00.5Z."},
-		{"a timestamp --since with no --until ends now", 0, time.Time{}, time.Time{}, "Showed the newest 500 lines before now, so older lines since 2026-01-02T13:00:00Z may be missing."},
+		{"no timestamp offers no rerun", 7 * 24 * time.Hour, time.Time{}, time.Time{}, time.Time{}, "Showed the newest 500 lines, so older lines in the last 7d may be missing."},
+		{"the rerun fixes the window's start and keeps the oldest instant", 2 * time.Hour, time.Time{}, time.Date(2026, 1, 2, 14, 0, 0, 123456789, time.UTC), latest, "Showed the newest 500 lines, so older lines in the last 2h may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:00:00.12345679Z, which repeats the lines at 2026-01-02T14:00:00.123456789Z."},
+		{"with --until it names the window's ends", 0, until, time.Date(2026, 1, 2, 14, 30, 0, 0, time.UTC), latest, "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2026-01-02T13:00:00Z may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:30:00.000000001Z, which repeats the lines at 2026-01-02T14:30:00Z."},
+		{"a zoned oldest line is offered in UTC", 0, until, time.Date(2026, 1, 2, 9, 30, 0, 500_000_000, time.FixedZone("", -5*3600)), latest, "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2026-01-02T13:00:00Z may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:30:00.500000001Z, which repeats the lines at 2026-01-02T14:30:00.5Z."},
+		{"a page at one instant pages past it", 0, until, latest, latest, "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2026-01-02T13:00:00Z may be missing. All 500 lines share the time 2026-01-02T14:45:00Z, so the rest of that instant cannot be paged. To read older lines, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:45:00Z."},
+		{"a timestamp --since with no --until ends now", 0, time.Time{}, time.Time{}, time.Time{}, "Showed the newest 500 lines before now, so older lines since 2026-01-02T13:00:00Z may be missing."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, msgLogsCapped(500, tc.lastWindow, start, tc.until, tc.oldest))
+			assert.Equal(t, tc.want, msgLogsCapped(500, tc.lastWindow, start, tc.until, tc.oldest, tc.latest))
 		})
 	}
 }

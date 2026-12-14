@@ -2340,17 +2340,23 @@ func msgNoLogsFoundBetween(start, until time.Time) string {
 }
 
 // msgLogsCapped names the window as "the last <lastWindow>" when lastWindow is set, else by its ends.
-func msgLogsCapped(lines int, lastWindow time.Duration, start, until, oldest time.Time) string {
+func msgLogsCapped(lines int, lastWindow time.Duration, start, until, oldest, latest time.Time) string {
 	var msg string
 	if lastWindow != 0 {
 		msg = fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(lastWindow))
 	} else {
 		msg = fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s may be missing.", lines, formatLogEnd(until), formatLogTime(start))
 	}
-	if oldest.IsZero() {
+	switch {
+	case oldest.IsZero():
 		return msg
+	case !oldest.Before(latest):
+		// Loki's end is exclusive, so --until oldest skips the rest of this instant, and oldest+1ns returns this page again.
+		return msg + fmt.Sprintf(" All %d lines share the time %s, so the rest of that instant cannot be paged. To read older lines, rerun with --since %s --until %s.", lines, formatLogTime(oldest), formatLogTime(start), formatLogTime(oldest))
+	default:
+		// Loki's end is exclusive, so ending 1ns past the oldest line keeps the lines that share its time.
+		return msg + fmt.Sprintf(" To read them, rerun with --since %s --until %s, which repeats the lines at %s.", formatLogTime(start), formatLogTime(oldest.Add(time.Nanosecond)), formatLogTime(oldest))
 	}
-	return msg + fmt.Sprintf(" To read them, rerun with --since %s --until %s.", formatLogTime(start), formatLogTime(oldest))
 }
 
 func msgLogsUntilIgnored() string {

@@ -704,7 +704,7 @@ func TestAgentLogs(t *testing.T) {
 		{name: "--until takes a duration ago, as --since does", since: "2h", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: 2 * time.Hour, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--since takes a timestamp and sends it as written, in UTC", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--until alone counts the default window back from it", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: time.Hour + agentLogsDefaultWindow, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "a full page offers a rerun with fixed ends and the oldest line's time", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsTailLines, 0, sinceTime, untilTime, fullPageOldest) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "a full page at one instant offers a rerun past that instant", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsTailLines, 0, sinceTime, untilTime, fullPageOldest, fullPageOldest) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--until with no logs names the window's ends", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantSince: sinceTime, wantUntil: untilTime, wantNoOut: true, wantErrOut: msgNoLogsFoundBetween(sinceTime, untilTime) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "a line past --until says the cluster ignored it, with no hint", since: "2h", until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fallbackPagePayload, wantWindow: 2 * time.Hour, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsUntilIgnored() + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--until rejects a value that is neither form", until: "yesterday", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilInvalid("yesterday").Error()},
@@ -819,7 +819,7 @@ func TestAgentLogs(t *testing.T) {
 				if tc.wantCappedLastWindow != 0 {
 					start, err := time.Parse(time.RFC3339, capturedSince)
 					require.NoError(t, err)
-					wantErrOut = msgLogsCapped(agentLogsTailLines, tc.wantCappedLastWindow, start, time.Time{}, fullPageOldest) + "\n"
+					wantErrOut = msgLogsCapped(agentLogsTailLines, tc.wantCappedLastWindow, start, time.Time{}, fullPageOldest, fullPageOldest) + "\n"
 				}
 				assert.Equal(t, wantErrOut, errBuf.String(), "stderr holds only the empty-result hint or the cap note")
 				if !tc.wantSince.IsZero() {
