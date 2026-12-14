@@ -2322,8 +2322,73 @@ func msgTelemetryNotice(binary string) string {
 	return "Notice: Astropods collects anonymous usage data to improve the CLI.\nRun `" + binary + " settings update --telemetry off` to opt out.\n"
 }
 
-func msgLogsCapped(lines int, window time.Duration) string {
-	return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
+// formatLogTime writes a time in the format --until and the server read.
+func formatLogTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+// formatLogEnd writes a window's end, which is now when --until is unset.
+func formatLogEnd(until time.Time) string {
+	if until.IsZero() {
+		return "now"
+	}
+	return formatLogTime(until)
+}
+
+func msgNoLogsFoundBetween(start, until time.Time) string {
+	return fmt.Sprintf("No logs found from %s to %s. Widen the window with --since.", formatLogTime(start), formatLogEnd(until))
+}
+
+// msgLogsCapped names the window as "the last <lastWindow>" when lastWindow is set, else by its ends.
+func msgLogsCapped(lines int, lastWindow time.Duration, start, until time.Time) string {
+	if lastWindow != 0 {
+		return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing. Raise --limit to read more.", lines, formatLogWindow(lastWindow))
+	}
+	return fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s may be missing. Raise --limit to read more.", lines, formatLogEnd(until), formatLogTime(start))
+}
+
+func msgLogsCannotPage(lines int) string {
+	return fmt.Sprintf("Showed the newest %d lines. This cluster does not store logs in Loki, so older lines can't be read.", lines)
+}
+
+func msgLogsInstantSkipped(batch int, at time.Time) string {
+	return fmt.Sprintf("At least %d lines share the time %s, so some lines from that instant may be missing.", batch, formatLogTime(at))
+}
+
+func errLogsLimitWithTail() error {
+	return errors.New("--limit cannot be used with --tail, which streams every new line")
+}
+
+func errLogsLimitOutOfRange(limit, maxLines int) error {
+	return fmt.Errorf("--limit must be from 1 to %d, got %d", maxLines, limit)
+}
+
+func msgLogsUntilIgnored() string {
+	return "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines."
+}
+
+func errLogsUntilInvalid(value string) error {
+	return fmt.Errorf("--until %q is neither a duration such as 1h or 2d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", value)
+}
+
+func errLogsUntilNegative(ago time.Duration) error {
+	return fmt.Errorf("--until must not be a negative duration, got %s", formatLogWindow(ago))
+}
+
+func errLogsUntilWithTail() error {
+	return errors.New("--until cannot be used with --tail, which streams from now")
+}
+
+func errLogsUntilNotAfterSince(start, until time.Time) error {
+	return fmt.Errorf("--until %s is not after --since %s. Use an earlier --since, or omit it to read the %s before --until", formatLogTime(until), formatLogTime(start), formatLogWindow(agentLogsDefaultWindow))
+}
+
+func errLogsSinceInFuture(start time.Time) error {
+	return fmt.Errorf("--since %s is in the future", formatLogTime(start))
+}
+
+func errLogsSinceInvalid(value string) error {
+	return fmt.Errorf("--since %q is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", value)
 }
 
 func errInvalidDuration(value string) error {

@@ -76,3 +76,66 @@ func isDecimal(s string) bool {
 // String and Type match pflag's duration flag, so GetDuration reads this one.
 func (d *daysDuration) String() string { return time.Duration(*d).String() }
 func (d *daysDuration) Type() string   { return "duration" }
+
+// parseLogsUntil reads an --until value: an RFC3339 timestamp, with or without
+// a fraction, or a duration before now in --since's syntax.
+func parseLogsUntil(value string, now time.Time) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t, nil
+	}
+	var ago daysDuration
+	if err := ago.Set(value); err != nil {
+		if looksLikeDate(value) {
+			return time.Time{}, errRFC3339TimeFlag("until", value)
+		}
+		return time.Time{}, errLogsUntilInvalid(value)
+	}
+	if ago < 0 {
+		return time.Time{}, errLogsUntilNegative(time.Duration(ago))
+	}
+	return now.Add(-time.Duration(ago)), nil
+}
+
+// looksLikeDate reports whether s starts like an RFC3339 date, such as "2026-".
+func looksLikeDate(s string) bool {
+	if len(s) < 5 || s[4] != '-' {
+		return false
+	}
+	for _, r := range s[:4] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// logSince is the --since flag: a duration ago or an RFC3339 timestamp.
+type logSince struct {
+	window daysDuration
+	at     time.Time
+}
+
+func (s *logSince) Set(value string) error {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		*s = logSince{at: t}
+		return nil
+	}
+	var window daysDuration
+	if err := window.Set(value); err != nil {
+		if looksLikeDate(value) {
+			return errRFC3339TimeFlag("since", value)
+		}
+		return errLogsSinceInvalid(value)
+	}
+	*s = logSince{window: window}
+	return nil
+}
+
+func (s *logSince) String() string {
+	if !s.at.IsZero() {
+		return formatLogTime(s.at)
+	}
+	return s.window.String()
+}
+
+func (s *logSince) Type() string { return "string" }

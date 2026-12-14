@@ -101,6 +101,13 @@ func TestMsgNoLogsFound(t *testing.T) {
 	}
 }
 
+func TestMsgNoLogsFoundBetween(t *testing.T) {
+	start := time.Date(2026, 1, 2, 12, 4, 5, 0, time.UTC)
+	until := time.Date(2026, 1, 2, 15, 4, 5, 500_000_000, time.FixedZone("", 3600))
+	assert.Equal(t, "No logs found from 2026-01-02T12:04:05Z to 2026-01-02T14:04:05.5Z. Widen the window with --since.", msgNoLogsFoundBetween(start, until))
+	assert.Equal(t, "No logs found from 2026-01-02T12:04:05Z to now. Widen the window with --since.", msgNoLogsFoundBetween(start, time.Time{}))
+}
+
 func TestMsgContainerRestartWarning(t *testing.T) {
 	assert.Equal(t, "! app is waiting after 12 restarts: The container keeps crashing on startup. Earlier crashes may be missing from these logs.",
 		msgContainerRestartWarning("app", "Waiting", 12, "The container keeps crashing on startup"))
@@ -108,8 +115,41 @@ func TestMsgContainerRestartWarning(t *testing.T) {
 }
 
 func TestMsgLogsCapped(t *testing.T) {
-	assert.Equal(t, "Showed the newest 500 lines, so older lines in the last 7d may be missing.", msgLogsCapped(500, 7*24*time.Hour))
-	assert.Equal(t, "Showed the newest 500 lines, so older lines in the last 2h may be missing.", msgLogsCapped(500, 2*time.Hour))
+	start := time.Date(2026, 1, 2, 13, 0, 0, 0, time.UTC)
+	until := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name       string
+		lastWindow time.Duration
+		until      time.Time
+		want       string
+	}{
+		{"a window back from now names its length", 7 * 24 * time.Hour, time.Time{}, "Showed the newest 500 lines, so older lines in the last 7d may be missing. Raise --limit to read more."},
+		{"with --until it names the window's ends", 0, until, "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2026-01-02T13:00:00Z may be missing. Raise --limit to read more."},
+		{"a timestamp --since with no --until ends now", 0, time.Time{}, "Showed the newest 500 lines before now, so older lines since 2026-01-02T13:00:00Z may be missing. Raise --limit to read more."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, msgLogsCapped(500, tc.lastWindow, start, tc.until))
+		})
+	}
+}
+
+func TestLogsPagingMessages(t *testing.T) {
+	assert.Equal(t, "Showed the newest 5000 lines. This cluster does not store logs in Loki, so older lines can't be read.", msgLogsCannotPage(5000))
+	assert.Equal(t, "At least 5000 lines share the time 2026-01-02T15:00:00.5Z, so some lines from that instant may be missing.", msgLogsInstantSkipped(5000, time.Date(2026, 1, 2, 15, 0, 0, 500_000_000, time.UTC)))
+	assert.EqualError(t, errLogsLimitOutOfRange(0, 50000), "--limit must be from 1 to 50000, got 0")
+	assert.EqualError(t, errLogsLimitWithTail(), "--limit cannot be used with --tail, which streams every new line")
+}
+
+func TestLogsUntilMessages(t *testing.T) {
+	until := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	assert.Equal(t, "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines.", msgLogsUntilIgnored())
+	assert.EqualError(t, errLogsUntilInvalid("yesterday"), `--until "yesterday" is neither a duration such as 1h or 2d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
+	assert.EqualError(t, errLogsUntilNegative(-time.Hour), "--until must not be a negative duration, got -1h")
+	assert.EqualError(t, errLogsUntilWithTail(), "--until cannot be used with --tail, which streams from now")
+	assert.EqualError(t, errLogsUntilNotAfterSince(until.Add(time.Minute), until), "--until 2026-01-02T15:00:00Z is not after --since 2026-01-02T15:01:00Z. Use an earlier --since, or omit it to read the 15m before --until")
+	assert.EqualError(t, errLogsSinceInFuture(until), "--since 2026-01-02T15:00:00Z is in the future")
+	assert.EqualError(t, errLogsSinceInvalid("yesterday"), `--since "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 }
 
 func TestErrLogsSinceTooShort(t *testing.T) {
