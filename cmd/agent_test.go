@@ -928,9 +928,9 @@ func TestAgentLogsPaging(t *testing.T) {
 		},
 		{
 			name: "a failed later batch prints the lines read so far and exits with an error", stored: lines6000, failSecond: true, limit: 6000,
-			wantLines: agentLogsBatchLines, wantRequests: 2,
+			wantLines: agentLogsBatchLines * 9 / 10, wantRequests: 2,
 			wantErrOut: func(time.Time) string { return "" },
-			wantErr:    errLogsStoppedEarly(agentLogsBatchLines, errors.New("")).Error(),
+			wantErr:    errLogsStoppedEarly(agentLogsBatchLines*9/10, errors.New("")).Error(),
 		},
 		{
 			name: "a capped read at the most --limit allows points to --until", stored: distinct(55000), limit: agentLogsMaxLines,

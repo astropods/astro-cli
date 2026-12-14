@@ -358,7 +358,7 @@ func TestPageLogs_FailureKeepsTheLinesAlreadyRead(t *testing.T) {
 		failOn   int
 		wantRead []logEntry
 	}{
-		{name: "a later batch's failure returns the earlier batches, overlap included", failOn: 2, wantRead: stored[10:]},
+		{name: "a later batch's failure returns the earlier batches, less the inexact overlap", failOn: 2, wantRead: stored[12:]},
 		{name: "a first batch's failure returns nothing", failOn: 1},
 	}
 	for _, tc := range cases {

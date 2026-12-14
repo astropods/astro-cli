@@ -2345,7 +2345,7 @@ func formatLogEnd(until time.Time) string {
 func msgLogsCapped(lines int, w logWindow, atMax bool) string {
 	hint := "Raise --limit to read more."
 	if atMax {
-		hint = "To read older lines, rerun with --until set to the oldest time shown."
+		hint = "To read older lines, narrow the window with --since and --until."
 	}
 	if w.Last != 0 {
 		return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing. %s", lines, formatLogWindow(w.Last), hint)

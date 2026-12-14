@@ -119,12 +119,13 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 	// prevFull is whether the previous batch was full, so older lines may remain.
 	prevFull := false
 	// partial returns the lines read so far with err, for a failure after the first batch.
+	// held is left out: it is Loki's inexact edge, which only the failed request would have fixed.
 	partial := func(err error) (logPages, error) {
 		if len(pages) == 0 {
 			return logPages{}, err
 		}
 		res.More = true
-		return finishLogPages(res, append(pages, held), limit), err
+		return finishLogPages(res, pages, limit), err
 	}
 	for requests := 0; ; requests++ {
 		if requests > 0 && !prevUntil.IsZero() && !until.Before(prevUntil) {

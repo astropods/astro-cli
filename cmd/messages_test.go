@@ -135,7 +135,7 @@ func TestMsgLogsCapped(t *testing.T) {
 }
 
 func TestMsgLogsCapped_AtTheMostLimitAllows(t *testing.T) {
-	assert.Equal(t, "Showed the newest 50000 lines, so older lines in the last 7d may be missing. To read older lines, rerun with --until set to the oldest time shown.",
+	assert.Equal(t, "Showed the newest 50000 lines, so older lines in the last 7d may be missing. To read older lines, narrow the window with --since and --until.",
 		msgLogsCapped(50000, logWindow{Last: 7 * 24 * time.Hour}, true), "a higher --limit would be refused, so the hint names --until")
 }
 
