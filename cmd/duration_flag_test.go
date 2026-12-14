@@ -102,3 +102,35 @@ func TestParseLogsUntil(t *testing.T) {
 		})
 	}
 }
+
+func TestLogSinceFlag(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		want    logSince
+		wantErr error
+	}{
+		{name: "a duration", in: "2h", want: logSince{window: daysDuration(2 * time.Hour)}},
+		{name: "days", in: "7d", want: logSince{window: daysDuration(7 * 24 * time.Hour)}},
+		{name: "a timestamp", in: "2026-01-02T14:00:00.5Z", want: logSince{at: time.Date(2026, 1, 2, 14, 0, 0, 500_000_000, time.UTC)}},
+		{name: "a malformed timestamp", in: "2026-13-02T14:00:00Z", wantErr: errRFC3339TimeFlag("since", "2026-13-02T14:00:00Z")},
+		{name: "neither", in: "yesterday", wantErr: errLogsSinceInvalid("yesterday")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got logSince
+			err := got.Set(tc.in)
+			if tc.wantErr != nil {
+				require.EqualError(t, err, tc.wantErr.Error())
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want.window, got.window)
+			assert.True(t, tc.want.at.Equal(got.at), "got %s, want %s", got.at, tc.want.at)
+			var echoed logSince
+			require.NoError(t, echoed.Set(got.String()), "String round-trips through Set")
+			assert.Equal(t, got.window, echoed.window)
+			assert.True(t, got.at.Equal(echoed.at))
+		})
+	}
+}

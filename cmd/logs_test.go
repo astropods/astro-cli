@@ -80,13 +80,14 @@ func TestPrintLogs_DescribesThePage(t *testing.T) {
 	body := strings.NewReader(`[
 		{"timestamp":"2026-04-13T10:00:00.25Z","level":"INFO","message":"first"},
 		{"timestamp":"","level":"INFO","message":"no timestamp"},
-		{"timestamp":"2026-04-13T12:00:00+02:00","level":"INFO","message":"latest, in another zone"},
-		{"timestamp":"2026-04-13T10:30:00Z","level":"INFO","message":"last but not latest"}
+		{"timestamp":"2026-04-13T12:00:00+02:00","level":"INFO","message":"in another zone"},
+		{"timestamp":"2026-04-13T10:30:00Z","level":"INFO","message":"latest"},
+		{"timestamp":"2026-04-13T09:59:00Z","level":"INFO","message":"oldest, out of order"}
 	]`)
 	var buf bytes.Buffer
 	page, err := printLogs(&buf, body)
 	require.NoError(t, err)
-	assert.Equal(t, 4, page.Count)
-	assert.Equal(t, "2026-04-13T10:00:00.25Z", page.First, "the first line's timestamp is kept as written so it pastes into --until")
+	assert.Equal(t, 5, page.Count)
+	assert.True(t, page.Oldest.Equal(time.Date(2026, 4, 13, 9, 59, 0, 0, time.UTC)), "oldest is %s", page.Oldest)
 	assert.True(t, page.Latest.Equal(time.Date(2026, 4, 13, 10, 30, 0, 0, time.UTC)), "latest is %s", page.Latest)
 }

@@ -96,14 +96,16 @@ func TestMsgNoLogsFound(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, msgNoLogsFound(tc.window, time.Time{}))
+			assert.Equal(t, tc.want, msgNoLogsFound(tc.window))
 		})
 	}
 }
 
-func TestMsgNoLogsFoundUntil(t *testing.T) {
+func TestMsgNoLogsFoundBetween(t *testing.T) {
+	start := time.Date(2026, 1, 2, 12, 4, 5, 0, time.UTC)
 	until := time.Date(2026, 1, 2, 15, 4, 5, 500_000_000, time.FixedZone("", 3600))
-	assert.Equal(t, "No logs found from 2h ago until 2026-01-02T14:04:05.5Z. Widen the window with --since.", msgNoLogsFound(2*time.Hour, until))
+	assert.Equal(t, "No logs found from 2026-01-02T12:04:05Z to 2026-01-02T14:04:05.5Z. Widen the window with --since.", msgNoLogsFoundBetween(start, until))
+	assert.Equal(t, "No logs found from 2026-01-02T12:04:05Z to now. Widen the window with --since.", msgNoLogsFoundBetween(start, time.Time{}))
 }
 
 func TestMsgContainerRestartWarning(t *testing.T) {
@@ -113,23 +115,24 @@ func TestMsgContainerRestartWarning(t *testing.T) {
 }
 
 func TestMsgLogsCapped(t *testing.T) {
+	start := time.Date(2026, 1, 2, 13, 0, 0, 0, time.UTC)
 	until := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
 	cases := []struct {
-		name   string
-		window time.Duration
-		until  time.Time
-		first  string
-		want   string
+		name       string
+		lastWindow time.Duration
+		until      time.Time
+		oldest     time.Time
+		want       string
 	}{
-		{"no timestamp offers no rerun", 7 * 24 * time.Hour, time.Time{}, "", "Showed the newest 500 lines, so older lines in the last 7d may be missing."},
-		{"the first line's time is offered to --until", 2 * time.Hour, time.Time{}, "2026-01-02T14:00:00.123456789Z", "Showed the newest 500 lines, so older lines in the last 2h may be missing. To read them, rerun with --since 2h --until 2026-01-02T14:00:00.123456789Z."},
-		{"with --until it names the window's end", 2 * time.Hour, until, "2026-01-02T14:30:00Z", "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2h ago may be missing. To read them, rerun with --since 2h --until 2026-01-02T14:30:00Z."},
-		{"a zoned first line is offered in UTC", 2 * time.Hour, until, "2026-01-02T09:30:00.5-05:00", "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2h ago may be missing. To read them, rerun with --since 2h --until 2026-01-02T14:30:00.5Z."},
-		{"an unparseable first line is offered as written", 2 * time.Hour, time.Time{}, "10:00", "Showed the newest 500 lines, so older lines in the last 2h may be missing. To read them, rerun with --since 2h --until 10:00."},
+		{"no timestamp offers no rerun", 7 * 24 * time.Hour, time.Time{}, time.Time{}, "Showed the newest 500 lines, so older lines in the last 7d may be missing."},
+		{"the rerun fixes the window's start", 2 * time.Hour, time.Time{}, time.Date(2026, 1, 2, 14, 0, 0, 123456789, time.UTC), "Showed the newest 500 lines, so older lines in the last 2h may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:00:00.123456789Z."},
+		{"with --until it names the window's ends", 0, until, time.Date(2026, 1, 2, 14, 30, 0, 0, time.UTC), "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2026-01-02T13:00:00Z may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:30:00Z."},
+		{"a zoned oldest line is offered in UTC", 0, until, time.Date(2026, 1, 2, 9, 30, 0, 500_000_000, time.FixedZone("", -5*3600)), "Showed the newest 500 lines before 2026-01-02T15:00:00Z, so older lines since 2026-01-02T13:00:00Z may be missing. To read them, rerun with --since 2026-01-02T13:00:00Z --until 2026-01-02T14:30:00.5Z."},
+		{"a timestamp --since with no --until ends now", 0, time.Time{}, time.Time{}, "Showed the newest 500 lines before now, so older lines since 2026-01-02T13:00:00Z may be missing."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, msgLogsCapped(500, tc.window, tc.until, tc.first))
+			assert.Equal(t, tc.want, msgLogsCapped(500, tc.lastWindow, start, tc.until, tc.oldest))
 		})
 	}
 }
@@ -140,7 +143,9 @@ func TestLogsUntilMessages(t *testing.T) {
 	assert.EqualError(t, errLogsUntilInvalid("yesterday"), `--until "yesterday" is neither a duration such as 1h or 2d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 	assert.EqualError(t, errLogsUntilNegative(-time.Hour), "--until must not be a negative duration, got -1h")
 	assert.EqualError(t, errLogsUntilWithTail(), "--until cannot be used with --tail, which streams from now")
-	assert.EqualError(t, errLogsUntilNotAfterSince(15*time.Minute, until), "--until 2026-01-02T15:00:00Z is not after the window's start, 15m ago: widen --since to reach before it")
+	assert.EqualError(t, errLogsUntilNotAfterSince(until.Add(time.Minute), until), "--until 2026-01-02T15:00:00Z is not after --since 2026-01-02T15:01:00Z. Use an earlier --since, or omit it to read the 15m before --until")
+	assert.EqualError(t, errLogsSinceInFuture(until), "--since 2026-01-02T15:00:00Z is in the future")
+	assert.EqualError(t, errLogsSinceInvalid("yesterday"), `--since "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 }
 
 func TestErrLogsSinceTooShort(t *testing.T) {

@@ -2293,10 +2293,7 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 	return b.String()
 }
 
-func msgNoLogsFound(window time.Duration, until time.Time) string {
-	if !until.IsZero() {
-		return fmt.Sprintf("No logs found from %s ago until %s. Widen the window with --since.", formatLogWindow(window), formatLogTime(until))
-	}
+func msgNoLogsFound(window time.Duration) string {
 	if window >= 24*time.Hour {
 		return fmt.Sprintf("No logs found in the last %s.", formatLogWindow(window))
 	}
@@ -2330,20 +2327,30 @@ func formatLogTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
-func msgLogsCapped(lines int, window time.Duration, until time.Time, first string) string {
-	var msg string
+// formatLogEnd writes a window's end, which is now when --until is unset.
+func formatLogEnd(until time.Time) string {
 	if until.IsZero() {
-		msg = fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
-	} else {
-		msg = fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s ago may be missing.", lines, formatLogTime(until), formatLogWindow(window))
+		return "now"
 	}
-	if first == "" {
+	return formatLogTime(until)
+}
+
+func msgNoLogsFoundBetween(start, until time.Time) string {
+	return fmt.Sprintf("No logs found from %s to %s. Widen the window with --since.", formatLogTime(start), formatLogEnd(until))
+}
+
+// msgLogsCapped names the window as "the last <lastWindow>" when lastWindow is set, else by its ends.
+func msgLogsCapped(lines int, lastWindow time.Duration, start, until, oldest time.Time) string {
+	var msg string
+	if lastWindow != 0 {
+		msg = fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(lastWindow))
+	} else {
+		msg = fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s may be missing.", lines, formatLogEnd(until), formatLogTime(start))
+	}
+	if oldest.IsZero() {
 		return msg
 	}
-	if t, err := time.Parse(time.RFC3339, first); err == nil {
-		first = formatLogTime(t)
-	}
-	return msg + fmt.Sprintf(" To read them, rerun with --since %s --until %s.", formatLogWindow(window), first)
+	return msg + fmt.Sprintf(" To read them, rerun with --since %s --until %s.", formatLogTime(start), formatLogTime(oldest))
 }
 
 func msgLogsUntilIgnored() string {
@@ -2362,8 +2369,16 @@ func errLogsUntilWithTail() error {
 	return errors.New("--until cannot be used with --tail, which streams from now")
 }
 
-func errLogsUntilNotAfterSince(since time.Duration, until time.Time) error {
-	return fmt.Errorf("--until %s is not after the window's start, %s ago: widen --since to reach before it", formatLogTime(until), formatLogWindow(since))
+func errLogsUntilNotAfterSince(start, until time.Time) error {
+	return fmt.Errorf("--until %s is not after --since %s. Use an earlier --since, or omit it to read the %s before --until", formatLogTime(until), formatLogTime(start), formatLogWindow(agentLogsDefaultWindow))
+}
+
+func errLogsSinceInFuture(start time.Time) error {
+	return fmt.Errorf("--since %s is in the future", formatLogTime(start))
+}
+
+func errLogsSinceInvalid(value string) error {
+	return fmt.Errorf("--since %q is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", value)
 }
 
 func errInvalidDuration(value string) error {

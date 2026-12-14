@@ -609,9 +609,9 @@ func TestAgentLogsSinceShowsAShortDefault(t *testing.T) {
 	require.NotNil(t, flag)
 	assert.Equal(t, "15m", flag.DefValue, "help and the MCP schema show the default as messages write it")
 
-	var echoed daysDuration
+	var echoed logSince
 	require.NoError(t, echoed.Set(flag.DefValue), "an MCP client that echoes the default back must parse")
-	assert.Equal(t, agentLogsDefaultWindow, time.Duration(echoed))
+	assert.Equal(t, logSince{window: daysDuration(agentLogsDefaultWindow)}, echoed)
 }
 
 func TestAgentLogs(t *testing.T) {
@@ -646,6 +646,11 @@ func TestAgentLogs(t *testing.T) {
 	fullPagePayload := "[" + strings.Join(fullPage, ",") + "]"
 	untilTime := time.Now().UTC().Add(-time.Hour).Truncate(time.Second).Add(500 * time.Millisecond)
 	untilStamp := untilTime.Format(time.RFC3339Nano)
+	sinceTime := untilTime.Add(-2 * time.Hour)
+	sinceStamp := sinceTime.Format(time.RFC3339Nano)
+	afterUntilTime := untilTime.Add(time.Minute)
+	futureTime := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	fullPageOldest := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	nowLine := fmt.Sprintf(`{"timestamp":%q,"level":"","message":"agent started"}`, time.Now().UTC().Format(time.RFC3339Nano))
 	fallbackPage := make([]string, agentLogsTailLines)
 	for i := range fallbackPage {
@@ -654,27 +659,30 @@ func TestAgentLogs(t *testing.T) {
 	fallbackPagePayload := "[" + strings.Join(fallbackPage, ",") + "]"
 
 	cases := []struct {
-		name           string
-		workload       string
-		tail           bool
-		useID          bool
-		since          string
-		until          string
-		wantWindow     time.Duration
-		wantUntil      time.Time
-		wantUntilAgo   time.Duration
-		listStatus     int
-		logsStatus     int
-		logsBody       string
-		wantErr        bool
-		wantErrText    string
-		wantNoRequests bool
-		wantOut        string
-		wantExactOut   string
-		wantErrOut     string
-		wantNoOut      bool
-		wantWorkload   string
-		wantContainer  string
+		name       string
+		workload   string
+		tail       bool
+		useID      bool
+		since      string
+		until      string
+		wantWindow time.Duration
+		wantSince  time.Time
+		// wantCappedLastWindow expects the cap note for a window relative to now, whose start the test reads from the request.
+		wantCappedLastWindow time.Duration
+		wantUntil            time.Time
+		wantUntilAgo         time.Duration
+		listStatus           int
+		logsStatus           int
+		logsBody             string
+		wantErr              bool
+		wantErrText          string
+		wantNoRequests       bool
+		wantOut              string
+		wantExactOut         string
+		wantErrOut           string
+		wantNoOut            bool
+		wantWorkload         string
+		wantContainer        string
 	}{
 		{name: "default agent workload, no container", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent", wantContainer: ""},
 		{name: "logs print one line per entry with no header", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantExactOut: "2026-01-01T10:00:00Z INFO agent started\n", wantWorkload: "my-agent-agent"},
@@ -683,10 +691,10 @@ func TestAgentLogs(t *testing.T) {
 		{name: "unknown container rejected locally", workload: "agent/collector", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true},
 		{name: "with --id skips lookup", useID: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--tail streams SSE", tail: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "empty logs name the default window", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: agentLogsDefaultWindow, wantNoOut: true, wantErrOut: msgNoLogsFound(agentLogsDefaultWindow, time.Time{}) + "\n", wantWorkload: "my-agent-agent"},
-		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantNoOut: true, wantErrOut: msgNoLogsFound(2*time.Hour, time.Time{}) + "\n", wantWorkload: "my-agent-agent"},
-		{name: "--since accepts days", since: "2d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 48 * time.Hour, wantNoOut: true, wantErrOut: msgNoLogsFound(48*time.Hour, time.Time{}) + "\n", wantWorkload: "my-agent-agent"},
-		{name: "a full page of logs notes the cap on stderr", since: "7d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantWindow: 7 * 24 * time.Hour, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsTailLines, 7*24*time.Hour, time.Time{}, "2026-01-01T10:00:00Z") + "\n", wantWorkload: "my-agent-agent"},
+		{name: "empty logs name the default window", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: agentLogsDefaultWindow, wantNoOut: true, wantErrOut: msgNoLogsFound(agentLogsDefaultWindow) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--since widens the window and the empty message names it", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantNoOut: true, wantErrOut: msgNoLogsFound(2*time.Hour) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--since accepts days", since: "2d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 48 * time.Hour, wantNoOut: true, wantErrOut: msgNoLogsFound(48*time.Hour) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "a full page of logs notes the cap on stderr", since: "7d", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantWindow: 7 * 24 * time.Hour, wantOut: "agent started", wantCappedLastWindow: 7 * 24 * time.Hour, wantWorkload: "my-agent-agent"},
 		{name: "--since rejects zero", since: "0s", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceNotPositive(0).Error()},
 		{name: "--since rejects a negative duration", since: "-5m", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceNotPositive(-5 * time.Minute).Error()},
 		{name: "--since rejects a sub-second window", since: "500ms", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceTooShort(500 * time.Millisecond).Error()},
@@ -694,14 +702,17 @@ func TestAgentLogs(t *testing.T) {
 		{name: "a server range refusal reaches the user as its sentence", since: "2h", listStatus: http.StatusOK, logsStatus: http.StatusBadRequest, logsBody: `{"error":"the range from since to until (now by default) is longer than 30 days","code":"LOGS_RANGE_TOO_LONG"}`, wantErr: true, wantErrText: "the range from since to until (now by default) is longer than 30 days"},
 		{name: "--until takes a printed timestamp and sends it beside since", since: "2h", until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: 2 * time.Hour, wantUntil: untilTime, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--until takes a duration ago, as --since does", since: "2h", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: 2 * time.Hour, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "--until on a full page offers the first line's time to page back", since: "2h", until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantWindow: 2 * time.Hour, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsTailLines, 2*time.Hour, untilTime, "2026-01-01T10:00:00Z") + "\n", wantWorkload: "my-agent-agent"},
-		{name: "--until with no logs names the window's end", since: "2h", until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantWindow: 2 * time.Hour, wantUntil: untilTime, wantNoOut: true, wantErrOut: msgNoLogsFound(2*time.Hour, untilTime) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--since takes a timestamp and sends it as written, in UTC", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantWorkload: "my-agent-agent"},
+		{name: "--until alone counts the default window back from it", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: time.Hour + agentLogsDefaultWindow, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
+		{name: "a full page offers a rerun with fixed ends and the oldest line's time", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsTailLines, 0, sinceTime, untilTime, fullPageOldest) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--until with no logs names the window's ends", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantSince: sinceTime, wantUntil: untilTime, wantNoOut: true, wantErrOut: msgNoLogsFoundBetween(sinceTime, untilTime) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "a line past --until says the cluster ignored it, with no hint", since: "2h", until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fallbackPagePayload, wantWindow: 2 * time.Hour, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsUntilIgnored() + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--until rejects a value that is neither form", until: "yesterday", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilInvalid("yesterday").Error()},
 		{name: "--until rejects a malformed timestamp", until: "2026-13-01T00:00:00Z", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errRFC3339TimeFlag("until", "2026-13-01T00:00:00Z").Error()},
 		{name: "--until rejects a negative duration", until: "-1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilNegative(-time.Hour).Error()},
 		{name: "--until cannot be combined with --tail", tail: true, until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilWithTail().Error()},
-		{name: "--until before the window's start names --since", until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilNotAfterSince(agentLogsDefaultWindow, untilTime).Error()},
+		{name: "--until not after --since names both", since: afterUntilTime.Format(time.RFC3339Nano), until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilNotAfterSince(afterUntilTime, untilTime).Error()},
+		{name: "--since rejects a timestamp in the future", since: futureTime.Format(time.RFC3339), listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsSinceInFuture(futureTime).Error()},
 		{name: "deployment not found", listStatus: http.StatusOK, logsStatus: http.StatusNotFound, logsBody: `{}`, wantErr: true},
 		{name: "--workload by knowledge entry name", workload: "chat-sandbox", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-knowledge-chat-sandbox"},
 		{name: "--workload by full workload name", workload: "my-agent-knowledge-vectors", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-knowledge-vectors"},
@@ -804,7 +815,16 @@ func TestAgentLogs(t *testing.T) {
 				} else {
 					assert.Contains(t, buf.String(), tc.wantOut)
 				}
-				assert.Equal(t, tc.wantErrOut, errBuf.String(), "stderr holds only the empty-result hint or the cap note")
+				wantErrOut := tc.wantErrOut
+				if tc.wantCappedLastWindow != 0 {
+					start, err := time.Parse(time.RFC3339, capturedSince)
+					require.NoError(t, err)
+					wantErrOut = msgLogsCapped(agentLogsTailLines, tc.wantCappedLastWindow, start, time.Time{}, fullPageOldest) + "\n"
+				}
+				assert.Equal(t, wantErrOut, errBuf.String(), "stderr holds only the empty-result hint or the cap note")
+				if !tc.wantSince.IsZero() {
+					assert.Equal(t, tc.wantSince.Format(time.RFC3339Nano), capturedSince, "server should receive since as RFC3339Nano in UTC")
+				}
 				if tc.wantWindow != 0 {
 					since, err := time.Parse(time.RFC3339, capturedSince)
 					require.NoError(t, err, "server should receive an RFC3339 since")

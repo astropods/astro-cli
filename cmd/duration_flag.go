@@ -108,3 +108,34 @@ func looksLikeDate(s string) bool {
 	}
 	return true
 }
+
+// logSince is the --since flag: a duration ago or an RFC3339 timestamp.
+type logSince struct {
+	window daysDuration
+	at     time.Time
+}
+
+func (s *logSince) Set(value string) error {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		*s = logSince{at: t}
+		return nil
+	}
+	var window daysDuration
+	if err := window.Set(value); err != nil {
+		if looksLikeDate(value) {
+			return errRFC3339TimeFlag("since", value)
+		}
+		return errLogsSinceInvalid(value)
+	}
+	*s = logSince{window: window}
+	return nil
+}
+
+func (s *logSince) String() string {
+	if !s.at.IsZero() {
+		return formatLogTime(s.at)
+	}
+	return s.window.String()
+}
+
+func (s *logSince) Type() string { return "string" }
