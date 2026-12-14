@@ -340,6 +340,10 @@ func TestPageLogs_FallbackIgnoringUntilStops(t *testing.T) {
 	assert.True(t, res.UntilIgnored, "the confirming request after a short batch meets the fallback")
 	assert.False(t, res.More, "a short first batch was the whole log, so nothing older is missing")
 
+	res, err = pageLogs(ignoresUntil, pageLogsBase.Add(13), 5, 100)
+	require.NoError(t, err)
+	assert.True(t, res.UntilIgnored, "a line at until is past Loki's exclusive end, so the fallback answered the only request")
+
 	res, err = pageLogs(ignoresUntil, pageLogsBase, 100, 10)
 	require.NoError(t, err)
 	assert.Equal(t, newest, res.Entries)

@@ -2341,11 +2341,16 @@ func formatLogEnd(until time.Time) string {
 }
 
 // msgLogsCapped names the window as "the last" w.Last when it has one, else by its ends.
-func msgLogsCapped(lines int, w logWindow) string {
-	if w.Last != 0 {
-		return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing. Raise --limit to read more.", lines, formatLogWindow(w.Last))
+// At the most --limit allows, it points to --until instead of a higher limit.
+func msgLogsCapped(lines int, w logWindow, atMax bool) string {
+	hint := "Raise --limit to read more."
+	if atMax {
+		hint = "To read older lines, rerun with --until set to the oldest time shown."
 	}
-	return fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s may be missing. Raise --limit to read more.", lines, formatLogEnd(w.End), formatLogTime(w.Start))
+	if w.Last != 0 {
+		return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing. %s", lines, formatLogWindow(w.Last), hint)
+	}
+	return fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s may be missing. %s", lines, formatLogEnd(w.End), formatLogTime(w.Start), hint)
 }
 
 func msgLogsCannotPage(lines int) string {
@@ -2354,6 +2359,10 @@ func msgLogsCannotPage(lines int) string {
 
 func msgLogsInstantSkipped(batch int, at time.Time) string {
 	return fmt.Sprintf("At least %d lines share the time %s, so some lines from that instant may be missing.", batch, formatLogTime(at))
+}
+
+func msgMCPDescriptionWithDefault(usage, def string) string {
+	return fmt.Sprintf("%s. Default %s; omit it to use the default.", strings.TrimSuffix(usage, "."), def)
 }
 
 func errLogsStoppedEarly(lines int, err error) error {

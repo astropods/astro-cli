@@ -40,7 +40,8 @@ func (f *logTimeFlag) String() string {
 	}
 }
 
-func (f *logTimeFlag) Type() string { return "string" }
+// Type names the flag's kind in help and lets the MCP schema treat it apart from plain strings.
+func (f *logTimeFlag) Type() string { return "time" }
 
 // resolve returns the time the value names, counting a duration back from now.
 func (f *logTimeFlag) resolve(now time.Time) time.Time {

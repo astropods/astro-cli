@@ -129,9 +129,19 @@ func TestMsgLogsCapped(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, msgLogsCapped(500, logWindow{Start: start, End: tc.until, Last: tc.lastWindow}))
+			assert.Equal(t, tc.want, msgLogsCapped(500, logWindow{Start: start, End: tc.until, Last: tc.lastWindow}, false))
 		})
 	}
+}
+
+func TestMsgLogsCapped_AtTheMostLimitAllows(t *testing.T) {
+	assert.Equal(t, "Showed the newest 50000 lines, so older lines in the last 7d may be missing. To read older lines, rerun with --until set to the oldest time shown.",
+		msgLogsCapped(50000, logWindow{Last: 7 * 24 * time.Hour}, true), "a higher --limit would be refused, so the hint names --until")
+}
+
+func TestMsgMCPDescriptionWithDefault(t *testing.T) {
+	assert.Equal(t, "How far back to read. Default 15m; omit it to use the default.", msgMCPDescriptionWithDefault("How far back to read", "15m"))
+	assert.Equal(t, "How far back to read. Default 15m; omit it to use the default.", msgMCPDescriptionWithDefault("How far back to read.", "15m"))
 }
 
 func TestLogsPagingMessages(t *testing.T) {

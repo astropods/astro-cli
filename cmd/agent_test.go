@@ -709,7 +709,7 @@ func TestAgentLogs(t *testing.T) {
 		{name: "--until takes a duration ago, as --since does", since: "2h", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: 2 * time.Hour, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--since takes a timestamp and sends it as written, in UTC", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--until alone counts the default window back from it", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: time.Hour + agentLogsDefaultWindow, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "a full page with fixed ends names them in the cap note", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsDefaultLines, logWindow{Start: sinceTime, End: untilTime}) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "a full page with fixed ends names them in the cap note", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsDefaultLines, logWindow{Start: sinceTime, End: untilTime}, false) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--limit asks the server for that many lines and the overlap", limit: "1200", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantTailLines: "1700", wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--limit cannot be combined with --tail", tail: true, limit: "100", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitWithTail().Error()},
 		{name: "--limit rejects zero", limit: "0", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitOutOfRange(0, agentLogsMaxLines).Error()},
@@ -834,7 +834,7 @@ func TestAgentLogs(t *testing.T) {
 				if tc.wantCappedLastWindow != 0 {
 					start, err := time.Parse(time.RFC3339, capturedSince)
 					require.NoError(t, err)
-					wantErrOut = msgLogsCapped(agentLogsDefaultLines, logWindow{Start: start, Last: tc.wantCappedLastWindow}) + "\n"
+					wantErrOut = msgLogsCapped(agentLogsDefaultLines, logWindow{Start: start, Last: tc.wantCappedLastWindow}, false) + "\n"
 				}
 				assert.Equal(t, wantErrOut, errBuf.String(), "stderr holds only the empty-result hint or the cap note")
 				if !tc.wantSince.IsZero() {
@@ -918,7 +918,7 @@ func TestAgentLogsPaging(t *testing.T) {
 			name: "paging past one batch keeps since and ends just past the cut", stored: lines6000, limit: 5500,
 			wantLines: 5500, wantRequests: 2, wantSecondUntil: cutOfFirstBatch.Add(time.Nanosecond),
 			wantErrOut: func(start time.Time) string {
-				return msgLogsCapped(5500, logWindow{Start: start, Last: agentLogsDefaultWindow}) + "\n"
+				return msgLogsCapped(5500, logWindow{Start: start, Last: agentLogsDefaultWindow}, false) + "\n"
 			},
 		},
 		{
@@ -931,6 +931,13 @@ func TestAgentLogsPaging(t *testing.T) {
 			wantLines: agentLogsBatchLines, wantRequests: 2,
 			wantErrOut: func(time.Time) string { return "" },
 			wantErr:    errLogsStoppedEarly(agentLogsBatchLines, errors.New("")).Error(),
+		},
+		{
+			name: "a capped read at the most --limit allows points to --until", stored: distinct(55000), limit: agentLogsMaxLines,
+			wantLines: agentLogsMaxLines, wantRequests: 12,
+			wantErrOut: func(start time.Time) string {
+				return msgLogsCapped(agentLogsMaxLines, logWindow{Start: start, Last: agentLogsDefaultWindow}, true) + "\n"
+			},
 		},
 		{
 			name: "a fallback pod with fewer lines than a batch prints no can't-page note", stored: distinct(3000), ignoreUntil: true, limit: 6000,

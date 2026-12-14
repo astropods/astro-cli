@@ -105,3 +105,14 @@ func TestAgentLogsTimeFlagsNameThemselvesInErrors(t *testing.T) {
 		require.NoError(t, flag.Value.Set(before))
 	}
 }
+
+func TestAgentLogsMCPSchemaLeavesTheWindowDefaultOut(t *testing.T) {
+	tool, err := buildMCPTool(agentLogsCmd, mcpPolicy{class: mcpRead, excludeFlags: []string{"tail"}})
+	require.NoError(t, err)
+	since := mcpSchema(t, tool).Properties["since"]
+	require.NotNil(t, since)
+	assert.Equal(t, "string", since.Type)
+	assert.Nil(t, since.Default, "a client that fills in schema defaults would send --since and turn --until alone into an error")
+	assert.Equal(t, msgMCPDescriptionWithDefault(agentLogsCmd.Flags().Lookup("since").Usage, "15m"), since.Description)
+	assert.Equal(t, "time", agentLogsCmd.Flags().Lookup("until").Value.Type(), "help names both window flags' kind")
+}

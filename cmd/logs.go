@@ -136,7 +136,8 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 			return partial(err)
 		}
 		oldest, latest := logTimeSpan(entries)
-		if !until.IsZero() && latest.After(until) {
+		// Loki's end is exclusive, so a line at or after until came from the Kubernetes fallback.
+		if !until.IsZero() && !latest.Before(until) {
 			res.UntilIgnored = true
 			if len(pages) == 0 {
 				pages = append(pages, entries)

@@ -823,7 +823,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	case len(pages.Entries) == 0:
 		fmt.Fprintln(errOut, msgNoLogsFound(window)) //nolint:errcheck,gosec
 	case pages.More:
-		fmt.Fprintln(errOut, msgLogsCapped(len(pages.Entries), window)) //nolint:errcheck,gosec
+		fmt.Fprintln(errOut, msgLogsCapped(len(pages.Entries), window, limit == agentLogsMaxLines)) //nolint:errcheck,gosec
 	}
 	if !pages.Skipped.IsZero() {
 		fmt.Fprintln(errOut, msgLogsInstantSkipped(agentLogsBatchLines, pages.Skipped)) //nolint:errcheck,gosec

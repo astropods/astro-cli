@@ -276,6 +276,12 @@ func mcpFlagSchema(f *pflag.Flag) *jsonschema.Schema {
 	case "stringArray", "stringSlice":
 		s.Type = "array"
 		s.Items = &jsonschema.Schema{Type: "string"}
+	case "time":
+		// A schema default here is echoed back by clients, which marks the flag as set.
+		s.Type = "string"
+		if f.DefValue != "" {
+			s.Description = msgMCPDescriptionWithDefault(f.Usage, f.DefValue)
+		}
 	default:
 		s.Type = "string"
 		if f.DefValue != "" {
