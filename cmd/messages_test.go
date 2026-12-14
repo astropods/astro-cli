@@ -124,7 +124,7 @@ func TestMsgLogsCapped(t *testing.T) {
 
 func TestLogsPagingMessages(t *testing.T) {
 	at := time.Date(2026, 1, 2, 9, 30, 0, 500_000_000, time.FixedZone("", -5*3600))
-	assert.Equal(t, "More than 5000 lines share the time 2026-01-02T14:30:00.5Z, so some lines at that time may be missing.", msgLogsInstantSkipped(at))
+	assert.Equal(t, "At least 5000 lines share the time 2026-01-02T14:30:00.5Z, so some lines at that time may be missing.", msgLogsInstantSkipped(at))
 	assert.Equal(t, "This cluster does not store logs in Loki, so it returns only the pod's newest 5000 lines.", msgLogsNotPaged(5000))
 	assert.EqualError(t, errLogsLimitNotPositive(0), "--limit must be at least 1, got 0")
 	assert.EqualError(t, errLogsLimitWithTail(), "--limit cannot be used with --tail, which streams from now")
@@ -133,12 +133,11 @@ func TestLogsPagingMessages(t *testing.T) {
 func TestLogsUntilMessages(t *testing.T) {
 	until := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
 	assert.Equal(t, "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines.", msgLogsUntilIgnored())
-	assert.EqualError(t, errLogsUntilInvalid("yesterday"), `--until "yesterday" is neither a duration such as 1h or 2d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
+	assert.EqualError(t, errLogBoundInvalid("until", "yesterday"), `--until "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 	assert.EqualError(t, errLogsUntilNegative(-time.Hour), "--until must not be a negative duration, got -1h")
 	assert.EqualError(t, errLogsUntilWithTail(), "--until cannot be used with --tail, which streams from now")
 	assert.EqualError(t, errLogsUntilNotAfterSince(until.Add(time.Minute), until), "--until 2026-01-02T15:00:00Z is not after --since 2026-01-02T15:01:00Z. Use an earlier --since, or omit it to read the 15m before --until")
 	assert.EqualError(t, errLogsSinceInFuture(until), "--since 2026-01-02T15:00:00Z is in the future")
-	assert.EqualError(t, errLogsSinceInvalid("yesterday"), `--since "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 }
 
 func TestErrLogsSinceTooShort(t *testing.T) {

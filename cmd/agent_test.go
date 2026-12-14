@@ -713,7 +713,7 @@ func TestAgentLogs(t *testing.T) {
 		{name: "--limit rejects zero", limit: "0", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitNotPositive(0).Error()},
 		{name: "--limit cannot be combined with --tail", tail: true, limit: "50", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitWithTail().Error()},
 		{name: "--limit asks for that many lines", limit: "50", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantTailLines: "50", wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "--until rejects a value that is neither form", until: "yesterday", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilInvalid("yesterday").Error()},
+		{name: "--until rejects a value that is neither form", until: "yesterday", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogBoundInvalid("until", "yesterday").Error()},
 		{name: "--until rejects a malformed timestamp", until: "2026-13-01T00:00:00Z", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errRFC3339TimeFlag("until", "2026-13-01T00:00:00Z").Error()},
 		{name: "--until rejects a negative duration", until: "-1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilNegative(-time.Hour).Error()},
 		{name: "--until cannot be combined with --tail", tail: true, until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilWithTail().Error()},
@@ -943,4 +943,88 @@ func TestAgentLogsPagesBackPastOneBatch(t *testing.T) {
 	assert.True(t, strings.HasSuffix(out[10], " line 10"), "the seam: %s", out[10])
 	assert.True(t, strings.HasSuffix(out[len(out)-1], fmt.Sprintf(" line %d", 9+maxLogBatch)), "newest last: %s", out[len(out)-1])
 	assert.Empty(t, errBuf.String(), "a short batch reads the window to its start, so nothing is capped")
+}
+
+func TestAgentLogsPagingNotices(t *testing.T) {
+	listPayload := map[string]any{
+		"deployments": []any{
+			map[string]any{"id": "dep-abc-123", "name": "my-agent", "display_name": "my-agent", "build_id": "abc12345", "status": "active", "created_at": "2026-01-01T10:00:00Z"},
+		},
+		"count": 1,
+	}
+	detailPayload := map[string]any{
+		"deployment": map[string]any{
+			"id":        "dep-abc-123",
+			"workloads": []any{map[string]any{"name": "my-agent-agent", "component": "agent"}},
+		},
+	}
+	base := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+	lines := func(n int, at func(i int) time.Time) string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf(`{"timestamp":%q,"level":"INFO","message":"line %d"}`, at(i).Format(time.RFC3339Nano), i)
+		}
+		return "[" + strings.Join(out, ",") + "]"
+	}
+	apart := func(i int) time.Time { return base.Add(time.Duration(i) * time.Millisecond) }
+	together := func(int) time.Time { return base }
+	cases := []struct {
+		name       string
+		firstBatch string
+		laterBatch string
+		wantLines  int
+		wantErrOut string
+	}{
+		{
+			name:       "a cluster that repeats the pod's tail says it does not page",
+			firstBatch: lines(maxLogBatch, apart),
+			laterBatch: lines(maxLogBatch, apart),
+			wantLines:  maxLogBatch,
+			wantErrOut: msgLogsNotPaged(maxLogBatch) + "\n",
+		},
+		{
+			name:       "a full batch at one instant says lines at that time may be missing",
+			firstBatch: lines(maxLogBatch, together),
+			laterBatch: lines(3, func(i int) time.Time { return base.Add(-time.Duration(3-i) * time.Millisecond) }),
+			wantLines:  maxLogBatch + 3,
+			wantErrOut: msgLogsInstantSkipped(base) + "\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.Contains(r.URL.Path, "/logs"):
+					w.Header().Set("Content-Type", "application/json")
+					if r.URL.Query().Get("until") == "" {
+						fmt.Fprint(w, tc.firstBatch)
+					} else {
+						fmt.Fprint(w, tc.laterBatch)
+					}
+				case strings.Contains(r.URL.Path, "/deployments/"):
+					jsonHandler(http.StatusOK, detailPayload)(w, r)
+				default:
+					jsonHandler(http.StatusOK, listPayload)(w, r)
+				}
+			})
+			setupAgentTest(t, handler)
+			setAgentTargetName(t, agentLogsCmd, "my-agent")
+			require.NoError(t, agentLogsCmd.Flags().Set("limit", "6000"))
+			t.Cleanup(func() {
+				agentLogsCmd.Flags().Set("limit", strconv.Itoa(agentLogsDefaultLimit)) //nolint:errcheck
+				agentLogsCmd.Flags().Lookup("limit").Changed = false
+			})
+			buf := &bytes.Buffer{}
+			agentLogsCmd.SetOut(buf)
+			errBuf := &bytes.Buffer{}
+			agentLogsCmd.SetErr(errBuf)
+			t.Cleanup(func() { agentLogsCmd.SetErr(nil) })
+			agentLogsCmd.SetContext(context.Background())
+
+			require.NoError(t, runAgentLogs(agentLogsCmd, nil))
+
+			assert.Len(t, strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n"), tc.wantLines)
+			assert.Equal(t, tc.wantErrOut, errBuf.String())
+		})
+	}
 }

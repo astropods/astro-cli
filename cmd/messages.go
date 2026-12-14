@@ -2348,7 +2348,7 @@ func msgLogsCapped(lines int, lastWindow time.Duration, start, until time.Time) 
 }
 
 func msgLogsInstantSkipped(at time.Time) string {
-	return fmt.Sprintf("More than %d lines share the time %s, so some lines at that time may be missing.", maxLogBatch, formatLogTime(at))
+	return fmt.Sprintf("At least %d lines share the time %s, so some lines at that time may be missing.", maxLogBatch, formatLogTime(at))
 }
 
 func msgLogsNotPaged(lines int) string {
@@ -2367,8 +2367,8 @@ func msgLogsUntilIgnored() string {
 	return "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines."
 }
 
-func errLogsUntilInvalid(value string) error {
-	return fmt.Errorf("--until %q is neither a duration such as 1h or 2d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", value)
+func errLogBoundInvalid(flag, value string) error {
+	return fmt.Errorf("--%s %q is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", flag, value)
 }
 
 func errLogsUntilNegative(ago time.Duration) error {
@@ -2385,10 +2385,6 @@ func errLogsUntilNotAfterSince(start, until time.Time) error {
 
 func errLogsSinceInFuture(start time.Time) error {
 	return fmt.Errorf("--since %s is in the future", formatLogTime(start))
-}
-
-func errLogsSinceInvalid(value string) error {
-	return fmt.Errorf("--since %q is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", value)
 }
 
 func errInvalidDuration(value string) error {

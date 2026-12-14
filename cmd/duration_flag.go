@@ -80,20 +80,29 @@ func (d *daysDuration) Type() string   { return "duration" }
 // parseLogsUntil reads an --until value: an RFC3339 timestamp, with or without
 // a fraction, or a duration before now in --since's syntax.
 func parseLogsUntil(value string, now time.Time) (time.Time, error) {
-	if t, err := time.Parse(time.RFC3339, value); err == nil {
-		return t, nil
-	}
-	var ago daysDuration
-	if err := ago.Set(value); err != nil {
-		if looksLikeDate(value) {
-			return time.Time{}, errRFC3339TimeFlag("until", value)
-		}
-		return time.Time{}, errLogsUntilInvalid(value)
+	at, ago, err := parseLogBound("until", value)
+	if err != nil || !at.IsZero() {
+		return at, err
 	}
 	if ago < 0 {
 		return time.Time{}, errLogsUntilNegative(time.Duration(ago))
 	}
 	return now.Add(-time.Duration(ago)), nil
+}
+
+// parseLogBound reads a log window bound for the named flag: an RFC3339
+// timestamp, returned as at, or a duration ago in daysDuration's syntax.
+func parseLogBound(flag, value string) (at time.Time, ago daysDuration, err error) {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t, 0, nil
+	}
+	if err := ago.Set(value); err != nil {
+		if looksLikeDate(value) {
+			return time.Time{}, 0, errRFC3339TimeFlag(flag, value)
+		}
+		return time.Time{}, 0, errLogBoundInvalid(flag, value)
+	}
+	return time.Time{}, ago, nil
 }
 
 // looksLikeDate reports whether s starts like an RFC3339 date, such as "2026-".
@@ -116,18 +125,11 @@ type logSince struct {
 }
 
 func (s *logSince) Set(value string) error {
-	if t, err := time.Parse(time.RFC3339, value); err == nil {
-		*s = logSince{at: t}
-		return nil
+	at, window, err := parseLogBound("since", value)
+	if err != nil {
+		return err
 	}
-	var window daysDuration
-	if err := window.Set(value); err != nil {
-		if looksLikeDate(value) {
-			return errRFC3339TimeFlag("since", value)
-		}
-		return errLogsSinceInvalid(value)
-	}
-	*s = logSince{window: window}
+	*s = logSince{window: window, at: at}
 	return nil
 }
 

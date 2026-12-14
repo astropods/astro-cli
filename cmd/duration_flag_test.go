@@ -87,8 +87,8 @@ func TestParseLogsUntil(t *testing.T) {
 		{name: "a negative duration", in: "-1h", wantErr: errLogsUntilNegative(-time.Hour)},
 		{name: "a malformed timestamp", in: "2026-13-02T14:00:00Z", wantErr: errRFC3339TimeFlag("until", "2026-13-02T14:00:00Z")},
 		{name: "a date with no time", in: "2026-01-02", wantErr: errRFC3339TimeFlag("until", "2026-01-02")},
-		{name: "neither", in: "yesterday", wantErr: errLogsUntilInvalid("yesterday")},
-		{name: "empty", in: "", wantErr: errLogsUntilInvalid("")},
+		{name: "neither", in: "yesterday", wantErr: errLogBoundInvalid("until", "yesterday")},
+		{name: "empty", in: "", wantErr: errLogBoundInvalid("until", "")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,7 +114,7 @@ func TestLogSinceFlag(t *testing.T) {
 		{name: "days", in: "7d", want: logSince{window: daysDuration(7 * 24 * time.Hour)}},
 		{name: "a timestamp", in: "2026-01-02T14:00:00.5Z", want: logSince{at: time.Date(2026, 1, 2, 14, 0, 0, 500_000_000, time.UTC)}},
 		{name: "a malformed timestamp", in: "2026-13-02T14:00:00Z", wantErr: errRFC3339TimeFlag("since", "2026-13-02T14:00:00Z")},
-		{name: "neither", in: "yesterday", wantErr: errLogsSinceInvalid("yesterday")},
+		{name: "neither", in: "yesterday", wantErr: errLogBoundInvalid("since", "yesterday")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
