@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,12 +46,7 @@ func Execute() {
 	// check for commands that manage the CLI itself.
 	invoked, _, _ := rootCmd.Find(os.Args[1:])
 
-	// Print first-run telemetry notice (once per install)
-	if telemetry.EnsureNoticed(buildinfo.BinaryName) {
-		fmt.Fprintln(os.Stderr, "Notice: Astropods collects anonymous usage data to improve the CLI.")
-		fmt.Fprintln(os.Stderr, "Run `"+buildinfo.BinaryName+" settings update --telemetry off` to opt out.")
-		fmt.Fprintln(os.Stderr)
-	}
+	printFirstRunNotice(os.Stderr)
 
 	start := time.Now()
 	execErr := rootCmd.Execute()
@@ -115,6 +111,15 @@ func isNoiseCommand(name string) bool {
 		return true
 	}
 	return false
+}
+
+// printFirstRunNotice prints the telemetry notice once per install. A child of ast mcp skips it
+// without marking it shown, because its stderr reaches the MCP client, not the person.
+func printFirstRunNotice(w io.Writer) {
+	if os.Getenv(envvar.Via) == "mcp" || !telemetry.EnsureNoticed(buildinfo.BinaryName) {
+		return
+	}
+	fmt.Fprintln(w, msgTelemetryNotice(buildinfo.BinaryName)) //nolint:errcheck,gosec
 }
 
 // buildTelemetryClient creates a one-shot telemetry client.

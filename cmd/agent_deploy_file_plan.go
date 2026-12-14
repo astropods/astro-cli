@@ -23,12 +23,14 @@ type deployPlanRow struct {
 }
 
 // deployPlanSizing is one component's sizing, split into table cells. HA is
-// empty for a component without high availability.
+// empty for a component without high availability, and Storage for one
+// without a volume.
 type deployPlanSizing struct {
-	Mode   string
-	CPU    string
-	Memory string
-	HA     string
+	Mode    string
+	CPU     string
+	Memory  string
+	HA      string
+	Storage string
 }
 
 // deployPlanResource is one component under resources. Before is nil for a
@@ -107,12 +109,24 @@ func buildDeployPlan(entry deployspec.Environment, stored *deployTemplateRespons
 	} else {
 		plan.Kept = append(plan.Kept, "variables")
 	}
-	if len(entry.Schedules) > 0 {
+	if len(entry.Schedules) > 0 || len(entry.Ingestion) > 0 {
 		for _, name := range sortedKeys(entry.Schedules) {
 			add("Schedule", name, func(t deployTemplateResponse) string { return t.Schedules[name] })
 		}
+		for _, name := range sortedKeys(entry.Ingestion) {
+			ing := entry.Ingestion[name]
+			if ing.Schedule != "" {
+				add("Schedule", name, func(t deployTemplateResponse) string { return t.Schedules[name] })
+			}
+			if ing.Overlap != "" {
+				add("Overlap", name, func(t deployTemplateResponse) string { return t.Ingestion[name].Overlap })
+			}
+			if ing.Timeout != "" {
+				add("Timeout", name, func(t deployTemplateResponse) string { return t.Ingestion[name].Timeout })
+			}
+		}
 	} else {
-		plan.Kept = append(plan.Kept, "schedules")
+		plan.Kept = append(plan.Kept, "ingestion")
 	}
 	if len(entry.Knowledge) > 0 {
 		for _, name := range sortedKeys(entry.Knowledge) {
@@ -248,6 +262,9 @@ func templateSizing(t deployTemplateResponse, key string) deployPlanSizing {
 	} else if c.Compute != nil {
 		s.CPU, s.Memory = c.Compute.CPU, c.Compute.Memory
 	}
+	if c.Volume != nil && c.Volume.Storage != nil {
+		s.Storage = c.Volume.Storage.Size
+	}
 	if c.HighAvailability != nil && *c.HighAvailability {
 		s.HA = "on"
 		if n := templateKnowledgeReplicas(t, name); group == "knowledge" && n > 1 {
@@ -284,9 +301,12 @@ func sizeRange(min, max *deployTemplateSize, get func(*deployTemplateSize) strin
 func variableNames(vars map[string]deployspec.Variable) string {
 	names := make([]string, 0, len(vars))
 	for _, name := range sortedKeys(vars) {
-		if vars[name].Ref != "" {
+		switch {
+		case vars[name].Ref != "":
 			names = append(names, name+" (ref "+vars[name].Ref+")")
-		} else {
+		case vars[name].File != "":
+			names = append(names, name+" (file "+vars[name].File+")")
+		default:
 			names = append(names, name)
 		}
 	}
@@ -301,7 +321,7 @@ func resourceKeys(r deployspec.Resources) []string {
 	groups := []struct {
 		name string
 		m    map[string]deployspec.Compute
-	}{{"models", r.Models}, {"knowledge", r.Knowledge}, {"integrations", r.Integrations}, {"ingestion", r.Ingestion}}
+	}{{"knowledge", r.Knowledge}, {"ingestion", r.Ingestion}}
 	for _, g := range groups {
 		for _, name := range sortedKeys(g.m) {
 			keys = append(keys, g.name+"."+name)

@@ -147,7 +147,7 @@ func TestMCPToolAnnotationsFollowPolicyClass(t *testing.T) {
 		destructive bool
 	}{
 		{"agent_list", true, false},
-		{"agent_redeploy", false, false},
+		{"agent_deployment_redeploy", false, false},
 		{"agent_delete", false, true},
 	}
 	for _, tt := range tests {
@@ -160,7 +160,7 @@ func TestMCPToolAnnotationsFollowPolicyClass(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"secrets_create", "secrets_update", "login", "account_switch", "knowledge_credentials"} {
+	for _, name := range []string{"secrets_create", "secrets_update", "login", "account_switch", "knowledge_credentials", "agent_redeploy"} {
 		_, ok := byName[name]
 		assert.False(t, ok, "%s must not be served", name)
 	}
@@ -331,6 +331,24 @@ func mcpText(t *testing.T, res *mcp.CallToolResult) string {
 	return text.Text
 }
 
+func mcpTexts(t *testing.T, res *mcp.CallToolResult) []string {
+	t.Helper()
+	texts := make([]string, 0, len(res.Content))
+	for _, c := range res.Content {
+		text, ok := c.(*mcp.TextContent)
+		require.True(t, ok, "content is text")
+		texts = append(texts, text.Text)
+	}
+	return texts
+}
+
+func TestMCPResultWriteToolDropsStderrAfterStdout(t *testing.T) {
+	tool, err := buildMCPTool(mcpTestWidgetCmd(t), mcpPolicy{class: mcpWrite})
+	require.NoError(t, err)
+	got := mcpResult(tool, []string{"widget", "get"}, mcpRunResult{stdout: []byte("done\n"), stderr: "#1 building layer\n"})
+	assert.Equal(t, []string{"done"}, mcpTexts(t, got), "build progress reaches write-tool clients as progress notifications, not the result")
+}
+
 func TestMCPResult(t *testing.T) {
 	tool := mcpTestWidgetTool(t)
 	jsonArgs := []string{"widget", "get", "--json", "--", "w1"}
@@ -341,6 +359,7 @@ func TestMCPResult(t *testing.T) {
 		args           []string
 		res            mcpRunResult
 		wantText       string
+		wantNote       string
 		wantError      bool
 		wantStructured map[string]any
 	}{
@@ -355,6 +374,8 @@ func TestMCPResult(t *testing.T) {
 		{name: "json object without --json stays text", args: plainArgs, res: mcpRunResult{stdout: []byte(`{"a":1}`)}, wantText: `{"a":1}`},
 		{name: "ansi codes are stripped", args: plainArgs, res: mcpRunResult{stdout: []byte("\033[32m✓\033[0m valid\n")}, wantText: "✓ valid"},
 		{name: "empty stdout falls back to stderr", args: plainArgs, res: mcpRunResult{stderr: "Paused.\n"}, wantText: "Paused."},
+		{name: "a read tool keeps a stderr note after stdout", args: plainArgs, res: mcpRunResult{stdout: []byte("line\n"), stderr: "\033[33mShowed the newest 500 lines.\033[0m\n"}, wantText: "line", wantNote: "Showed the newest 500 lines."},
+		{name: "a stderr note leaves json structured content alone", args: jsonArgs, res: mcpRunResult{stdout: []byte(`{"name":"w1"}`), stderr: "note\n"}, wantText: `{"name":"w1"}`, wantNote: "note", wantStructured: map[string]any{"name": "w1"}},
 		{name: "no output at all", args: plainArgs, res: mcpRunResult{}, wantText: msgMCPNoOutput()},
 		{
 			name:      "failure returns stderr",
@@ -389,7 +410,11 @@ func TestMCPResult(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := mcpResult(tool, tt.args, tt.res)
 			assert.Equal(t, tt.wantError, got.IsError)
-			assert.Equal(t, tt.wantText, mcpText(t, got))
+			if tt.wantNote != "" {
+				assert.Equal(t, []string{tt.wantText, tt.wantNote}, mcpTexts(t, got))
+			} else {
+				assert.Equal(t, tt.wantText, mcpText(t, got))
+			}
 			if tt.wantStructured == nil {
 				assert.Nil(t, got.StructuredContent)
 			} else {
@@ -601,4 +626,26 @@ func TestMCPToolSchemaMarshalsAsJSONSchema(t *testing.T) {
 	raw, err := json.Marshal(mcpSchema(t, mcpTestWidgetTool(t)).Properties["var"])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"array","items":{"type":"string"},"description":"Variable"}`, string(raw))
+}
+
+func TestMCPPoliciesClassTheAgentOpsCommands(t *testing.T) {
+	cases := map[string]mcpClass{
+		"agent events":              mcpRead,
+		"agent alerts":              mcpRead,
+		"agent connections list":    mcpRead,
+		"agent connections allowed": mcpRead,
+		"agent rename":              mcpWrite,
+		"agent deployment cancel":   mcpWrite,
+		"agent connections revoke":  mcpWrite,
+		"sandbox delete":            mcpDestructive,
+		// Granting a person's connection tokens is their act, never an AI client's.
+		"agent connections allow": mcpExclude,
+	}
+	for key, want := range cases {
+		t.Run(key, func(t *testing.T) {
+			policy, ok := mcpPolicies[key]
+			require.True(t, ok)
+			assert.Equal(t, want, policy.class)
+		})
+	}
 }

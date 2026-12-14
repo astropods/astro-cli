@@ -46,7 +46,7 @@ func TestAgentGetByIDFlagNoPositionalArg(t *testing.T) {
 			"id": "ze5-r2l-m16", "name": "pirate-parrot", "display_name": "Pirate Parrot EU!",
 			"build_id": "abc12345", "namespace": "astro-testaccount", "status": "active", "created_at": "2026-01-01T10:00:00Z",
 			"workloads": []any{
-				map[string]any{"name": "pirate-parrot-agent", "component": "agent", "pod_name": "pod-1"},
+				map[string]any{"name": "pirate-parrot-agent", "component": "agent"},
 			},
 		},
 	}
@@ -148,7 +148,7 @@ func TestAgentGetMultiWordDisplayName(t *testing.T) {
 		"deployment": map[string]any{
 			"id": "ze5-r2l-m16", "name": "pirate-parrot", "display_name": "Pirate Parrot EU!",
 			"workloads": []any{
-				map[string]any{"name": "pirate-parrot-agent", "component": "agent", "pod_name": "pod-1"},
+				map[string]any{"name": "pirate-parrot-agent", "component": "agent"},
 			},
 		},
 	}

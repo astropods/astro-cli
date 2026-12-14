@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -21,6 +20,8 @@ import (
 	"github.com/astropods/astro-cli/internal/buildinfo"
 	"github.com/astropods/astro-cli/internal/theme"
 )
+
+const agentLogsDefaultWindow = 15 * time.Minute
 
 // agentLogsTailLines is how many recent lines `ast agent logs` fetches. The
 // server defaults to 200, which is a few seconds of a debug-level sidecar.
@@ -124,7 +125,11 @@ func init() {
 	agentRestartCmd.Flags().String("component", "", "Component to restart (agent)")
 	agentRestartCmd.MarkFlagRequired("component") //nolint:errcheck,gosec
 	agentLogsCmd.Flags().String("workload", "", "Workload to read logs from, optionally with a container suffix (workload[/container]). Workload accepts the full name (e.g. my-agent-knowledge-vectors), an entry-name suffix (e.g. vectors), or a component (agent, messaging, collector). Container picks a specific container in the pod (e.g. agent/messaging); omitting it reads logs from all containers in the workload. Defaults to the agent workload.")
-	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time")
+	since := daysDuration(agentLogsDefaultWindow)
+	agentLogsCmd.Flags().Var(&since, "since", fmt.Sprintf("How far back to read, for example 2h or 7d. Returns at most the newest %d lines in that window", agentLogsTailLines))
+	// String keeps Go's format so GetDuration can re-parse it; only the displayed default is shortened.
+	agentLogsCmd.Flags().Lookup("since").DefValue = formatLogWindow(agentLogsDefaultWindow)
+	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since")
 }
 
 type agentDeployment struct {
@@ -152,7 +157,6 @@ type workloadDetail struct {
 	Name       string            `json:"name"`
 	Kind       string            `json:"kind"`
 	Component  string            `json:"component"`
-	PodName    string            `json:"pod_name"`
 	Schedule   string            `json:"schedule"`
 	Containers []containerStatus `json:"containers"`
 }
@@ -168,7 +172,7 @@ type deploymentDetail struct {
 //   - empty: defaults to the "agent" component
 //   - an exact workload name (e.g. "my-agent-knowledge-vectors")
 //   - an entry-name suffix (e.g. "vectors" — matches "*-knowledge-vectors",
-//     "*-model-vectors", etc.)
+//     "*-ingestion-vectors", etc.)
 //   - a component label (e.g. "agent", "messaging", "knowledge", "collector")
 //
 // When the identifier could match multiple workloads (e.g. component "knowledge"
@@ -631,23 +635,33 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 	w := cmd.OutOrStdout()
 
 	if component != "agent" {
-		return fmt.Errorf("unknown component %q — must be: agent", component)
+		return errAgentUnknownRestartComponent(component)
 	}
 
 	detail, err := getDeploymentDetail(cmd, dep.ID, at, verbose)
 	if err != nil {
 		return fmt.Errorf("fetching deployment detail: %w", err)
 	}
-	podName := ""
+	// The record has no pod names; the runtime endpoint reports them by workload name.
+	workloadName := ""
 	for _, wl := range detail.Workloads {
 		if wl.Component == component {
-			podName = wl.PodName
+			workloadName = wl.Name
 			break
 		}
 	}
-	if podName == "" {
-		return fmt.Errorf("no pod found for component %q — use 'agent get --name %s' to see available components", component, label)
+	if workloadName == "" {
+		return errAgentNoComponent(component, label)
 	}
+	runtime, err := getDeploymentRuntime(cmd.Context(), dep.ID, at, verbose)
+	if err != nil {
+		return fmt.Errorf("fetching deployment runtime: %w", err)
+	}
+	wl := runtime.workload(workloadName)
+	if wl == nil || wl.PodName == "" {
+		return errAgentNoRunningPod(component, label)
+	}
+	podName := wl.PodName
 
 	fmt.Fprintf(w, "%s→%s Restarting %s%s%s component of %s%s%s\n", colorCyan, colorReset, colorBold, component, colorReset, colorBold, label, colorReset) //nolint:errcheck,gosec
 	u := fmt.Sprintf("%s/api/v1/deployments/%s/pods/%s/restart", agentBaseURL(), url.PathEscape(dep.ID), url.PathEscape(podName))
@@ -665,6 +679,21 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 }
 
 func runAgentLogs(cmd *cobra.Command, args []string) error {
+	tail, _ := cmd.Flags().GetBool("tail")
+	window, err := cmd.Flags().GetDuration("since")
+	if err != nil {
+		return err
+	}
+	if tail && cmd.Flags().Changed("since") {
+		return errLogsSinceWithTail()
+	}
+	if window <= 0 {
+		return errLogsSinceNotPositive(window)
+	}
+	if window < time.Second {
+		return errLogsSinceTooShort(window)
+	}
+
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {
 		return err
@@ -686,12 +715,9 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	since := time.Now().UTC().Add(-15 * time.Minute).Format(time.RFC3339)
-	tail, _ := cmd.Flags().GetBool("tail")
-
 	w := cmd.OutOrStdout()
 
-	warnIfRestarting(w, cmd, at, verbose, dep.ID, workload, container)
+	warnIfRestarting(cmd.ErrOrStderr(), cmd, at, verbose, dep.ID, workload, container)
 
 	if tail {
 		q := url.Values{}
@@ -708,28 +734,15 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				return err
 			}
-			scanner := bufio.NewScanner(body)
-			scanner.Buffer(make([]byte, 1<<20), 1<<20)
-			namedEvent := false
-			for scanner.Scan() {
-				line := scanner.Text()
-				if line == "" {
-					namedEvent = false
-					continue
-				}
-				// Track named events (ready/status/heartbeat/error); their data lines carry
-				// control payloads, not log entries.
-				if strings.HasPrefix(line, "event: ") {
-					namedEvent = true
-					continue
-				}
-				data, ok := strings.CutPrefix(line, "data: ")
-				if !ok || namedEvent {
-					continue
+			err = readSSE(body, func(ev sseEvent) error {
+				// Named events (ready/status/heartbeat/error) carry control
+				// payloads, not log entries.
+				if ev.Event != "" {
+					return nil
 				}
 				var e logEntry
-				if json.Unmarshal([]byte(data), &e) != nil {
-					continue
+				if json.Unmarshal([]byte(ev.Data), &e) != nil {
+					return nil
 				}
 				ts, level, msg := e.parts()
 				if ts != "" {
@@ -737,9 +750,10 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 				} else {
 					fmt.Fprintf(w, "%s %s\n", level, msg) //nolint:errcheck,gosec
 				}
-			}
+				return nil
+			})
 			body.Close() //nolint:errcheck,gosec
-			if err := scanner.Err(); err != nil {
+			if err != nil {
 				return err
 			}
 			select {
@@ -753,7 +767,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	q := url.Values{}
 	q.Set("workload", workload)
 	q.Set("container", container)
-	q.Set("since", since)
+	q.Set("since", time.Now().UTC().Add(-window).Format(time.RFC3339))
 	// Page backwards from now: the server's default direction is forward, which
 	// returns the *oldest* lines in the window. On a chatty container that hides
 	// whatever just happened, which is the reason to run this command at all.
@@ -770,5 +784,15 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return printLogs(w, bytes.NewReader(raw))
+	printed, err := printLogs(w, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	switch {
+	case printed == 0:
+		fmt.Fprintln(cmd.ErrOrStderr(), msgNoLogsFound(window)) //nolint:errcheck,gosec
+	case printed >= agentLogsTailLines:
+		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsCapped(agentLogsTailLines, window)) //nolint:errcheck,gosec
+	}
+	return nil
 }

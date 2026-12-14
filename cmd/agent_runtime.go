@@ -222,7 +222,7 @@ func warnIfRestarting(out io.Writer, cmd *cobra.Command, at AccountToken, verbos
 	if c == nil || c.healthy() {
 		return
 	}
-	yellow := lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	yellow := lipgloss.NewRenderer(out).NewStyle().Foreground(lipgloss.Color("3"))
 	fmt.Fprintf(out, "%s\n", yellow.Render(msgContainerRestartWarning(c.Name, c.State, c.RestartCount, c.Message))) //nolint:errcheck,gosec
 }
 

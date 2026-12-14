@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +39,10 @@ func msgDirtyPushBlocked() string {
 
 func msgDirtyPushWarning() string {
 	return "Pushing with uncommitted blueprint changes; this build may not be reproducible."
+}
+
+func msgSpecWarning(warning string) string {
+	return fmt.Sprintf("  %s⚠%s %s", colorYellow, colorReset, warning)
 }
 
 func msgIncompleteGitProvenanceWarning() string {
@@ -139,6 +144,98 @@ func errAgentDeploymentNotFound(target string) error {
 	return fmt.Errorf("no deployment found for %q", target)
 }
 
+func errChatPromptRequired(commandPath string) error {
+	return fmt.Errorf("required: a prompt, for example %s \"What changed today?\"", commandPath)
+}
+
+func errChatOnePrompt(count int) error {
+	return fmt.Errorf("got %d arguments, expected one prompt: quote it so the shell passes it as one argument", count)
+}
+
+func errChatNoLocalSpec() error {
+	return fmt.Errorf("no astropods.yml here, so there is no local agent to chat with: run this in the directory that holds your agent's astropods.yml while %s project start runs it, or name a deployed agent with --name, --id or --env", buildinfo.BinaryName)
+}
+
+func errChatBlueprintNeedsEnv() error {
+	return errors.New("--blueprint picks an agent only with --env: add --env, or name a deployed agent with --name or --id")
+}
+
+func errChatNoLocalWorker(agent string) error {
+	return fmt.Errorf("no local chat is running for %q: start it with %s project start, or name a deployed agent with --name, --id or --env", agent, buildinfo.BinaryName)
+}
+
+func errChatNoConversation(target string) error {
+	return fmt.Errorf("%q did not return a conversation ID, so the message was not sent", target)
+}
+
+func errChatNotRunning(target string) error {
+	return fmt.Errorf("%q is not running, so it cannot answer: see its status with %s agent get --name %q", target, buildinfo.BinaryName, target)
+}
+
+func errChatRefused(target string) error {
+	return fmt.Errorf("you do not have access to chat with %q: its web chat access does not include you", target)
+}
+
+func errChatConnecting(target string) error {
+	return fmt.Errorf("%q is still connecting: try again in a moment", target)
+}
+
+func errChatUnreachable(target string) error {
+	return fmt.Errorf("the chat of %q is unreachable: its messaging service did not answer, so try again in a moment", target)
+}
+
+func errChatConversationFull() error {
+	return errors.New("this conversation is full: leave out --conversation to start a new one")
+}
+
+func errChatConversationNotFound(id string) error {
+	return fmt.Errorf("no conversation %q of yours found on this agent: leave out --conversation to start a new one", id)
+}
+
+func errChatTurnFailed(message string) error {
+	if message == "" {
+		return errors.New("the agent reported an error")
+	}
+	return fmt.Errorf("the agent reported an error: %s", message)
+}
+
+func errChatTurnNoReply() error {
+	return errors.New("the agent ended the turn with no reply, which usually means it failed: see the conversation in web chat, named on stderr")
+}
+
+func errChatNeedsWebChat() error {
+	return errors.New("the agent asked for input that only web chat can show: answer it there, in the conversation named on stderr")
+}
+
+func errChatSilent(window time.Duration) error {
+	return fmt.Errorf("the connection to the agent went silent for %s before its reply finished: try again", window)
+}
+
+func errChatStalled(window time.Duration) error {
+	return fmt.Errorf("the agent sent no reply text for %s, so the command stopped waiting: see the conversation in web chat, named on stderr", window)
+}
+
+func errChatEventTooLarge() error {
+	return errors.New("the agent's stream sent an event over 1 MiB, which this command cannot read: see the reply in web chat, in the conversation named on stderr")
+}
+
+// msgChatConversation names the conversation a chat used, for a follow-up.
+func msgChatConversation(id string) string {
+	return fmt.Sprintf("Conversation %s. Send a follow-up with --conversation %s", id, id)
+}
+
+func errAgentUnknownRestartComponent(component string) error {
+	return fmt.Errorf("unknown component %q — must be: agent", component)
+}
+
+func errAgentNoComponent(component, label string) error {
+	return fmt.Errorf("no %q component found for %s — use 'agent get --name %s' to see available components", component, label, label)
+}
+
+func errAgentNoRunningPod(component, label string) error {
+	return fmt.Errorf("the %q component of %s has no running pod to restart — use 'agent get --name %s' to check its status", component, label, label)
+}
+
 func errDeployNameConflict(displayName string) error {
 	return fmt.Errorf(
 		"deployment name %q is already in use — choose a different name:\n  %s deploy <blueprint> --name <new-name>",
@@ -214,7 +311,7 @@ func errMachineAccountMismatch(requested, bound string) error {
 }
 
 func msgMachineCommandUnsupported() string {
-	return fmt.Sprintf("Only '%s push' and '%s deploy -f' run with %s set. Run other commands as yourself after '%s login'.", buildinfo.BinaryName, buildinfo.BinaryName, envvar.ClientID, buildinfo.BinaryName)
+	return fmt.Sprintf("This command acts for a person, so an app can't run it. Unset %s and run it as yourself after '%s login'.", envvar.ClientID, buildinfo.BinaryName)
 }
 
 func errNeedsPerson(command string) error {
@@ -564,6 +661,34 @@ func errEvalConfigureAutoAddIsOff(target string) error {
 	return fmt.Errorf("auto-add is off for %s; add --auto-add on to turn it on with these settings", target)
 }
 
+func errEvalConfigureAutoRunValue(value string) error {
+	return fmt.Errorf("--auto-run must be on or off, got %q", value)
+}
+
+func errEvalConfigureSampleRate(value string) error {
+	return fmt.Errorf("--auto-run-sample-rate must be a number greater than 0 and at most 1, got %q", value)
+}
+
+func errEvalConfigureDailyCap(value string) error {
+	return fmt.Errorf("--auto-run-daily-cap must be a whole number of at least 1, got %q", value)
+}
+
+func errEvalConfigureAutoRunOffWithSettings() error {
+	return fmt.Errorf("--auto-run off can't be combined with other --auto-run-* flags")
+}
+
+func errEvalConfigureAutoRunIsOff(target string) error {
+	return fmt.Errorf("auto-run is off for %s; add --auto-run on to turn it on with these settings", target)
+}
+
+func errEvalConfigureAutoRunNotSaved(target string, err error) error {
+	return fmt.Errorf("auto-add was saved for %s, but auto-run was not: %w", target, err)
+}
+
+func errEvalConfigureAutoRunNeedsSampleRate(target string) error {
+	return fmt.Errorf("auto-run has no sample rate for %s yet; add --auto-run-sample-rate, for example 0.1", target)
+}
+
 func errEvalConfigureInvalid(message string) error {
 	return fmt.Errorf("settings rejected: %s", message)
 }
@@ -861,14 +986,6 @@ func msgSpendControlsSaved() string {
 	return "Spend controls saved"
 }
 
-func errUnknownUsageMetric(metric string) error {
-	return fmt.Errorf("--metric %q is not a metered quantity; use compute or gateway", metric)
-}
-
-func msgUsageControlsSaved(metric string) string {
-	return fmt.Sprintf("Usage controls saved for %s", metric)
-}
-
 func msgWorkloadIssueLine(workload, component, phase, message string) string {
 	name := workload
 	if component != "" && component != workload {
@@ -914,7 +1031,7 @@ func msgContainerRestartWarning(container, state string, restarts int32, message
 	if message != "" {
 		line = fmt.Sprintf("%s: %s", line, message)
 	}
-	return line + ". Earlier crashes may be missing from the lines below."
+	return line + ". Earlier crashes may be missing from these logs."
 }
 
 func msgAlertLine(severity, title, workload, state string, since string) string {
@@ -977,6 +1094,99 @@ func msgAgentTriggered(name string) string {
 
 func msgAgentJobsHeader(label string) string {
 	return fmt.Sprintf("Jobs on %s:", label)
+}
+
+func msgAgentRenamed(from, to string) string {
+	return fmt.Sprintf("Renamed %s to %s", from, to)
+}
+
+func msgAgentCanceling(label string) string {
+	return fmt.Sprintf("Canceling the deploy of %s", label)
+}
+
+func msgAgentCanceled(label string) string {
+	return fmt.Sprintf("%s deploy canceled", label)
+}
+
+func errAgentNothingDeploying(label string) error {
+	return newCLIError(
+		fmt.Sprintf("%s is not deploying, so there is nothing to cancel", label),
+		fmt.Sprintf("Check its status with '%s agent get'.", buildinfo.BinaryName),
+		nil,
+	)
+}
+
+func msgAgentNoEvents(label string) string {
+	return fmt.Sprintf("%s has no recent events.", label)
+}
+
+func msgAgentNoAlerts(label string, window time.Duration) string {
+	return fmt.Sprintf("No alerts fired on %s in the last %s.", label, formatLogWindow(window))
+}
+
+func msgAgentNoConnections(label string) string {
+	return fmt.Sprintf("%s uses no connections.", label)
+}
+
+func msgAgentNoConsents() string {
+	return "You have not allowed any agent to use your connections."
+}
+
+func msgAgentConnectionAllowed(label, provider string, scopes []string, reason string) string {
+	s := fmt.Sprintf("%s can use your %s connection", label, provider)
+	if len(scopes) > 0 {
+		s += " with scopes " + strings.Join(scopes, ", ")
+	}
+	if reason != "" {
+		s += ". Reason: " + reason
+	}
+	return s
+}
+
+// consentDurationWords spells out each --for value the server accepts.
+var consentDurationWords = map[string]string{"24h": "24 hours", "7d": "7 days", "30d": "30 days"}
+
+func msgAgentConnectionAllowedFor(duration string) string {
+	if words, ok := consentDurationWords[duration]; ok {
+		duration = words
+	}
+	return fmt.Sprintf("Access ends in %s.", duration)
+}
+
+func msgAgentConnectionAllowedUntilRevoked() string {
+	return fmt.Sprintf("Access lasts until you revoke it with '%s agent connections revoke <provider>'.", buildinfo.BinaryName)
+}
+
+func errAgentConnectionForInvalid(value string) error {
+	return newCLIError(
+		fmt.Sprintf("--for %s is not a length access can last", value),
+		"Use 24h, 7d or 30d, or leave --for out to keep access until you revoke it.",
+		nil,
+	)
+}
+
+func errAgentAlertsWindowOutOfRange(value string) error {
+	return newCLIError(
+		fmt.Sprintf("--window %s is out of range", value),
+		"Use a window longer than zero and at most 30d, such as 24h or 7d.",
+		nil,
+	)
+}
+
+func errAgentConnectionNoPersonalAccount() error {
+	return newCLIError(
+		"You have no personal account to hold your connections",
+		"Sign in to the web app once to create it, then try again.",
+		nil,
+	)
+}
+
+func msgAgentConnectionRevoked(label, provider string) string {
+	return fmt.Sprintf("%s can no longer use your %s connection", label, provider)
+}
+
+func errAgentConnectionNothingToRevoke(label, provider string) error {
+	return fmt.Errorf("%s has no access to your %s connection to revoke", label, provider)
 }
 
 func errUnknownJobSchedule(unknown, available []string) error {
@@ -1065,6 +1275,232 @@ func msgTailBuildLogs(name, buildID string) string {
 	return fmt.Sprintf("Stream its logs with: %s blueprint builds logs %s %s --tail", buildinfo.BinaryName, name, buildID)
 }
 
+func errConnectNeedsBlueprintName() error {
+	return newCLIError(
+		"Name the blueprint to connect",
+		"Pass its name, or run this in a project directory with an astropods.yml.",
+		nil,
+	)
+}
+
+// errConnectNeedsNameWithTarget is for --repo or --path without a name: the
+// flag points away from the current directory, so its astropods.yml may be
+// another agent's.
+func errConnectNeedsNameWithTarget(flag string, opts connectOptions) error {
+	return newCLIError(
+		"Name the blueprint to connect",
+		fmt.Sprintf("Run '%s'. With %s, the name isn't read from astropods.yml.", msgConnectRetryCommand("<name>", opts), flag),
+		nil,
+	)
+}
+
+func errConnectNoRemote(cause error) error {
+	return newCLIError(
+		"There's no GitHub repository here to connect",
+		"Run this in a clone with a GitHub origin remote, or pass --repo owner/repo.",
+		cause,
+	)
+}
+
+func errConnectNoSpecHere(dir string) error {
+	return newCLIError(
+		fmt.Sprintf("There's no astropods.yml in %s", dir),
+		"Run this in the directory that holds astropods.yml, or pass --path with the directory to connect.",
+		nil,
+	)
+}
+
+func errConnectNotGitHub(remote string) error {
+	return newCLIError(
+		"Astropods builds only from GitHub repositories",
+		"Pass --repo with a GitHub repository.",
+		fmt.Errorf("%s isn't a github.com remote", remote),
+	)
+}
+
+func errConnectUnreadableRepo(remote string) error {
+	return newCLIError(
+		fmt.Sprintf("Can't read a GitHub repository from %q", remote),
+		"Pass --repo as owner/repo or a GitHub URL.",
+		nil,
+	)
+}
+
+func errConnectNeedsBranch(cause error) error {
+	return newCLIError("Name a branch to build", "Check out a branch, or pass --branch.", cause)
+}
+
+func errConnectGitHubCheckFailed(err error) error {
+	return fmt.Errorf("couldn't check your GitHub authorization: %w", err)
+}
+
+func errConnectGitHubAuthorizationRequired(authorizeURL string) error {
+	return newCLIError(
+		"GitHub isn't authorized for your account yet",
+		fmt.Sprintf("Open %s to authorize GitHub, then run the command again.", authorizeURL),
+		nil,
+	)
+}
+
+func errConnectGitHubAuthorizationTimedOut(authorizeURL string) error {
+	return newCLIError(
+		"GitHub authorization didn't finish",
+		fmt.Sprintf("Finish authorizing at %s, then run the command again.", authorizeURL),
+		nil,
+	)
+}
+
+func errConnectGitHubNotConnected() error {
+	return newCLIError(
+		"Astropods can't use your GitHub authorization",
+		"Run the command again to authorize GitHub.",
+		nil,
+	)
+}
+
+func errConnectRepoNotFound(repo string) error {
+	return newCLIError(
+		fmt.Sprintf("Can't find %s on GitHub", repo),
+		"Check the repository name and that your GitHub account can read it.",
+		nil,
+	)
+}
+
+func errConnectRepoAccessDenied(repo string) error {
+	return newCLIError(
+		fmt.Sprintf("GitHub denied access to %s", repo),
+		"Check that the repository's GitHub organization allows Astropods and that you've signed in with its SSO, then run the command again.",
+		nil,
+	)
+}
+
+func errConnectRepoPushRequired(repo string) error {
+	return newCLIError(
+		fmt.Sprintf("You need push access to %s to connect it", repo),
+		"Fork it and connect your fork instead.",
+		nil,
+	)
+}
+
+func errConnectWebhookPermission(repo string) error {
+	return newCLIError(
+		fmt.Sprintf("Astropods couldn't add its push webhook to %s", repo),
+		"Ask someone who can manage the repository's webhooks to connect it once. After that, others can connect it without that permission.",
+		errors.New("your GitHub account can't manage webhooks on this repository"),
+	)
+}
+
+func errConnectWebhookUnavailable() error {
+	return newCLIError("Astropods can't set up GitHub webhooks", "Contact support.", nil)
+}
+
+func errConnectGitHubRateLimited() error {
+	return newCLIError("GitHub's rate limit was reached", "Wait a few minutes and run the command again.", nil)
+}
+
+func errConnectBranchNotOnGitHub(repo, branch string) error {
+	return newCLIError(
+		fmt.Sprintf("%s has no branch %s on GitHub", repo, branch),
+		fmt.Sprintf("Push it first, for example with 'git push -u origin %s', or pass --branch with a branch that exists.", branch),
+		nil,
+	)
+}
+
+func errConnectSubdirNotOnGitHub(repo, subPath, branch string) error {
+	return newCLIError(
+		fmt.Sprintf("%s has no %s/astropods.yml on %s", repo, subPath, branch),
+		fmt.Sprintf("Push it first, or pass --path with a directory that has an astropods.yml on %s.", branch),
+		nil,
+	)
+}
+
+func errConnectCreatedNotConnected(name, repo, retry string, cause error) error {
+	return newCLIError(
+		fmt.Sprintf("Created blueprint %s, but couldn't connect it to %s", name, repo),
+		fmt.Sprintf("Fix that, then run '%s' to connect it.", retry),
+		cause,
+	)
+}
+
+// msgConnectRetryCommand repeats the target flags the user passed, because a
+// bare connect infers them from the current directory and could pick another
+// repository.
+func msgConnectRetryCommand(name string, opts connectOptions) string {
+	parts := []string{buildinfo.BinaryName, "blueprint", "connect", name}
+	if opts.Repo != "" {
+		parts = append(parts, "--repo", opts.Repo)
+	}
+	if opts.Branch != "" {
+		parts = append(parts, "--branch", opts.Branch)
+	}
+	if opts.PathSet {
+		path := opts.Path
+		if path == "" {
+			path = "''"
+		}
+		parts = append(parts, "--path", path)
+	}
+	return strings.Join(parts, " ")
+}
+
+func errConnectRepoAlreadyConnected(repo string, cause error) error {
+	return newCLIError(
+		fmt.Sprintf("%s is already connected to another blueprint", repo),
+		"Connect a different repository or --path, or disconnect that blueprint in the web app first.",
+		cause,
+	)
+}
+
+func errConnectRepoConnectedTo(repo, blueprint string) error {
+	return errConnectRepoAlreadyConnected(repo, fmt.Errorf("it's connected to %s", blueprint))
+}
+
+func msgConnectAuthorizeGitHub() string {
+	return "Authorize GitHub in your browser to continue:"
+}
+
+func msgConnectBrowserFailed() string {
+	return "Couldn't open a browser. Open the link above to continue."
+}
+
+func msgConnectWaitingForGitHub() string {
+	return "Waiting for GitHub authorization…"
+}
+
+func msgConnectGitHubAuthorized(login string) string {
+	if login == "" {
+		return "GitHub authorized"
+	}
+	return fmt.Sprintf("GitHub authorized as %s", login)
+}
+
+func msgConnecting(name, repo, branch string) string {
+	return fmt.Sprintf("Connecting %s to %s on %s", name, repo, branch)
+}
+
+func msgConnected(name, repo, branch string) string {
+	return fmt.Sprintf("Connected %s to %s. Pushes to %s build it.", name, repo, branch)
+}
+
+// msgConnectBuildsUseLogin names whose GitHub authorization the server builds
+// with, because the connection keeps using it after this command ends.
+func msgConnectBuildsUseLogin(login string) string {
+	return fmt.Sprintf("Builds read the repository with the GitHub account %s.", login)
+}
+
+func msgConnectBuildStarted(buildID, commitSHA, commitMessage string) string {
+	return strings.TrimSpace(fmt.Sprintf("Build %s started from commit %s %s", buildID, shortSHA(commitSHA), commitTitle(commitMessage)))
+}
+
+func msgConnectBuildNotStarted(name string, err error) string {
+	return fmt.Sprintf("The repository is connected, but the first build didn't start: %s Start it with '%s blueprint builds rebuild %s'.",
+		sentence(err.Error()), buildinfo.BinaryName, name)
+}
+
+func msgConnectNoSpecOnBranch(repo, branch string) string {
+	return fmt.Sprintf("%s has no astropods.yml on %s yet, so no build was started. The next push that adds one builds the blueprint.", repo, branch)
+}
+
 func errEnvironmentsUnavailable(blueprint string) error {
 	return fmt.Errorf("blueprint %q is public; environments are only available for private blueprints", blueprint)
 }
@@ -1087,7 +1523,7 @@ func errEnvironmentHasAgent(name, blueprint string) error {
 }
 
 func errEnvironmentOccupied(name, blueprint string) error {
-	return fmt.Errorf("environment %q already has an agent; redeploy it instead:\n  %s agent redeploy --blueprint %s --env %s",
+	return fmt.Errorf("environment %q already has an agent; redeploy it instead:\n  %s agent deployment redeploy --blueprint %s --env %s",
 		name, buildinfo.BinaryName, blueprint, name)
 }
 
@@ -1099,7 +1535,7 @@ func errPublishedEnvironmentNotFound(name, ref string, available []string) error
 }
 
 func errPublishedEnvironmentOccupied(name string) error {
-	return fmt.Errorf("environment %q already has an agent; redeploy it instead, with its ID from %s agent list:\n  %s agent redeploy --id <id>",
+	return fmt.Errorf("environment %q already has an agent; redeploy it instead, with its ID from %s agent list:\n  %s agent deployment redeploy --id <id>",
 		name, buildinfo.BinaryName, buildinfo.BinaryName)
 }
 
@@ -1345,6 +1781,132 @@ func msgGatewaySettingsScope(scope claudesettings.Scope) string {
 	return "your user settings"
 }
 
+// AI Gateway administration (ast gateway policy, tools, exclusions, profile).
+
+func errGatewayRequestRejected(action, message string) error {
+	return fmt.Errorf("could not %s: %s", action, message)
+}
+
+func errGatewayPolicyNoChange() error {
+	return fmt.Errorf("nothing to change; pass at least one of --enabled, --billing, --collect-prompts, or --collect-tool-inputs")
+}
+
+func errGatewayUnknownBilling(value string, valid []string) error {
+	return fmt.Errorf("unknown billing %q; use %s", value, strings.Join(valid, " or "))
+}
+
+func errGatewayBillingSwitchNeedsYes(provider, account string) error {
+	return fmt.Errorf("switching %s in %s to subscription billing signs out everyone who signed in through Astropods; rerun with --yes to confirm", provider, account)
+}
+
+func msgGatewayConfirmBillingSwitch(provider, account string) (title, description string) {
+	return fmt.Sprintf("Switch %s in %s to subscription billing?", provider, account),
+		"Everyone who signed in through Astropods is signed out. Each developer then uses their own login and plan."
+}
+
+func errGatewayUnknownProvider(id string, valid []string) error {
+	if len(valid) == 0 {
+		return fmt.Errorf("unknown provider %q; the AI Gateway has no providers in this environment", id)
+	}
+	return fmt.Errorf("unknown provider %q; available providers: %s", id, strings.Join(valid, ", "))
+}
+
+func errGatewayUnknownTool(id, provider string, valid []string) error {
+	return fmt.Errorf("unknown tool %q for %s; available tools: %s", id, provider, strings.Join(valid, ", "))
+}
+
+func errGatewayEmptyEmail() error {
+	return fmt.Errorf("an email can't be empty")
+}
+
+func errGatewayUnknownProfileFormat(format string, valid []string) error {
+	return fmt.Errorf("unknown profile format %q; use %s", format, strings.Join(valid, ", "))
+}
+
+func errGatewayProfileExists(path string) error {
+	return fmt.Errorf("%s already exists; pass --force to replace it, or -o to write somewhere else", path)
+}
+
+func errGatewayProfileDownloadFailed(err error) error {
+	return fmt.Errorf("could not save the device profile: %w", err)
+}
+
+func msgGatewayPolicyHeading(provider, account string) string {
+	return fmt.Sprintf("AI Gateway policy for %s in %s", provider, account)
+}
+
+func msgGatewayOnOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+func msgGatewayCollected(on bool) string {
+	if on {
+		return "collected"
+	}
+	return "not collected"
+}
+
+func msgGatewayYesNo(on bool) string {
+	if on {
+		return "yes"
+	}
+	return "no"
+}
+
+func msgGatewayToolNames(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
+}
+
+func msgGatewayPolicySaved(provider, account string) string {
+	return fmt.Sprintf("✓ Saved the AI Gateway policy for %s in %s", provider, account)
+}
+
+func msgGatewayToolNotInProfile(name, billing string) string {
+	return fmt.Sprintf("! %s doesn't work with %s billing, so the device profile leaves it out until billing changes.", name, billing)
+}
+
+func msgGatewayToolChanged(name string, enabled bool) string {
+	if enabled {
+		return fmt.Sprintf("✓ Enabled %s", name)
+	}
+	return fmt.Sprintf("✓ Disabled %s", name)
+}
+
+func msgGatewayToolAlready(name string, enabled bool) string {
+	if enabled {
+		return fmt.Sprintf("%s is already enabled", name)
+	}
+	return fmt.Sprintf("%s is already disabled", name)
+}
+
+func msgGatewayNoExclusions(account string) string {
+	return fmt.Sprintf("No one in %s is excluded from prompt and tool call collection.", account)
+}
+
+func msgGatewayExclusionChanged(email string, added bool) string {
+	if added {
+		return fmt.Sprintf("✓ Excluded %s", email)
+	}
+	return fmt.Sprintf("✓ Removed the exclusion for %s", email)
+}
+
+func msgGatewayExclusionAlready(email string, added bool) string {
+	if added {
+		return fmt.Sprintf("%s is already excluded", email)
+	}
+	return fmt.Sprintf("%s isn't excluded", email)
+}
+
+func msgGatewayProfileSaved(path string) string {
+	return fmt.Sprintf("✓ Saved the device profile to %s\nDeploy it to your devices with your device management tool.", path)
+}
+
 func msgMCPServing(tools int, account string) string {
 	if account == "" {
 		return fmt.Sprintf("%s mcp: serving %d tools on stdio; not logged in, run '%s login' first", buildinfo.BinaryName, tools, buildinfo.BinaryName)
@@ -1439,6 +2001,14 @@ func errDeployFileUnknownEnv(env, path string, available []string) error {
 
 func errDeployFileSecretLiteral(variable string) error {
 	return fmt.Errorf("variable %s is a secret, so the deploy file must reference it: %s: { ref: NAME }", variable, variable)
+}
+
+func errDeployFileSecretFile(variable string) error {
+	return fmt.Errorf("variable %s is a secret, so the deploy file can't read it from a file; reference it instead: %s: { ref: NAME }", variable, variable)
+}
+
+func errDeployFileVariableIsDir() error {
+	return errors.New("is a directory, not a file")
 }
 
 func errDeployFileFailed(failed []string, total int) error {
@@ -1541,10 +2111,15 @@ func msgDeployFilePlan(plan deployPlan) string {
 			{"CPU", func(s deployPlanSizing) string { return s.CPU }},
 			{"MEMORY", func(s deployPlanSizing) string { return s.Memory }},
 		}
-		for _, r := range resources {
-			if r.After.HA != "" || (r.Before != nil && r.Before.HA != "") {
-				columns = append(columns, column{"HA", func(s deployPlanSizing) string { return s.HA }})
-				break
+		optional := []column{
+			{"HA", func(s deployPlanSizing) string { return s.HA }},
+			{"STORAGE", func(s deployPlanSizing) string { return s.Storage }},
+		}
+		for _, c := range optional {
+			if slices.ContainsFunc(resources, func(r deployPlanResource) bool {
+				return c.get(r.After) != "" || (r.Before != nil && c.get(*r.Before) != "")
+			}) {
+				columns = append(columns, c)
 			}
 		}
 		nameWidth := len("NAME")
@@ -1672,6 +2247,18 @@ func errSandboxShellForbidden() error {
 	)
 }
 
+func msgSandboxDeleted(name, label string) string {
+	return fmt.Sprintf("Deleted sandbox %s on %s", name, label)
+}
+
+func errSandboxDeleteNotFound(name, label string) error {
+	return newCLIError(
+		fmt.Sprintf("%s has no sandbox named %s", label, name),
+		fmt.Sprintf("Check the name with '%s sandbox list' and the same agent flags.", buildinfo.BinaryName),
+		nil,
+	)
+}
+
 func errInsightsDays(days int) error {
 	return fmt.Errorf("--days must be 7, 14, 30, or 90, not %d", days)
 }
@@ -1740,4 +2327,53 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 	}
 	fmt.Fprintf(&b, "\n    %sDeploy it:%s  %s\n\n", colorDim, colorReset, deployCommand)
 	return b.String()
+}
+
+func msgNoLogsFound(window time.Duration) string {
+	if window >= 24*time.Hour {
+		return fmt.Sprintf("No logs found in the last %s.", formatLogWindow(window))
+	}
+	if window >= 2*time.Hour {
+		return fmt.Sprintf("No logs found in the last %s. Widen the window with --since.", formatLogWindow(window))
+	}
+	return fmt.Sprintf("No logs found in the last %s. Widen the window with --since, for example --since 2h.", formatLogWindow(window))
+}
+
+// formatLogWindow drops the zero units Duration.String adds ("15m0s" becomes "15m") and writes whole days as days.
+func formatLogWindow(window time.Duration) string {
+	if window >= 24*time.Hour && window%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd", window/(24*time.Hour))
+	}
+	s := window.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+func msgTelemetryNotice(binary string) string {
+	return "Notice: Astropods collects anonymous usage data to improve the CLI.\nRun `" + binary + " settings update --telemetry off` to opt out.\n"
+}
+
+func msgLogsCapped(lines int, window time.Duration) string {
+	return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing.", lines, formatLogWindow(window))
+}
+
+func errInvalidDuration(value string) error {
+	return fmt.Errorf("invalid duration %q: use a number with a unit such as 90m, 2h, or 7d", value)
+}
+
+func errLogsSinceNotPositive(since time.Duration) error {
+	return fmt.Errorf("--since must be a positive duration, got %s", formatLogWindow(since))
+}
+
+func errLogsSinceTooShort(since time.Duration) error {
+	return fmt.Errorf("--since must be at least 1s, got %s", formatLogWindow(since))
+}
+
+func errLogsSinceWithTail() error {
+	return errors.New("--since cannot be used with --tail, which streams from now")
 }

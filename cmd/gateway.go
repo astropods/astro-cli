@@ -640,13 +640,16 @@ func gatewayAccount(ctx context.Context) (string, error) {
 
 var gatewayCmd = &cobra.Command{
 	Use:   "gateway",
-	Short: "Route this machine's Claude Code through your organization's AI Gateway",
-	Long: `Route this machine's Claude Code through your organization's AI Gateway, so its
-usage appears in your organization's Insights.
+	Short: "Manage the AI Gateway for your organization's developer tools, and connect this machine",
+	Long: `Manage the AI Gateway for your organization's developer tools, and connect this
+machine to it, so usage appears in your organization's Insights.
 
-Claude Code keeps your existing login and billing. Connect writes two settings to
-your Claude Code user settings and records exactly what it changed, so disconnect
-can put them back.`,
+Admins manage each provider separately: its policy, enabled tools, exclusions,
+and the device profile to deploy with device management.
+
+On a developer's machine, connect writes the gateway settings to Claude Code's
+user settings and records exactly what it changed, so disconnect can put them
+back.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 }
@@ -664,7 +667,7 @@ connection unless --replace-existing is given.`,
 		verbose, _ := cmd.Root().PersistentFlags().GetBool("verbose")
 		flag, _ := cmd.Flags().GetString("account")
 		replace, _ := cmd.Flags().GetBool("replace-existing")
-		account, err := gatewayAccountForConnect(cmd.Context(), flag)
+		account, err := gatewayAccountFromFlag(cmd.Context(), flag)
 		if err != nil {
 			return err
 		}
@@ -683,7 +686,7 @@ connection unless --replace-existing is given.`,
 }
 
 // Unlike gatewayAccount, this defaults to the active account: connect is how a machine switches accounts.
-func gatewayAccountForConnect(ctx context.Context, flag string) (string, error) {
+func gatewayAccountFromFlag(ctx context.Context, flag string) (string, error) {
 	if flag != "" {
 		return flag, nil
 	}
@@ -744,6 +747,7 @@ func init() {
 	gatewayConnectCmd.Flags().Bool("replace-existing", false, "Replace another gateway or account's connection without asking")
 	gatewayDevicesCmd.Flags().Bool("all", false, "List every member's devices (requires permission to manage data sources)")
 	gatewayRevokeCmd.Flags().Bool("all", false, "Revoke any member's device key (requires permission to manage data sources)")
-	gatewayCmd.AddCommand(gatewayConnectCmd, gatewayStatusCmd, gatewayDevicesCmd, gatewayRevokeCmd, gatewayDisconnectCmd)
+	gatewayCmd.AddCommand(gatewayConnectCmd, gatewayStatusCmd, gatewayDevicesCmd, gatewayRevokeCmd, gatewayDisconnectCmd,
+		newGatewayProvidersCmd(), newGatewayPolicyCmd(), newGatewayToolsCmd(), newGatewayExclusionsCmd(), newGatewayProfileCmd())
 	rootCmd.AddCommand(gatewayCmd)
 }
