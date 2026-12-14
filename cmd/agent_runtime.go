@@ -48,6 +48,8 @@ type deploymentRuntime struct {
 	Ready     int32             `json:"ready"`
 	Replicas  int32             `json:"replicas"`
 	Workloads []runtimeWorkload `json:"workloads,omitempty"`
+	// Manual jobs have no workload until they have run.
+	ManualIngestions []string `json:"manual_ingestions,omitempty"`
 }
 
 type deploymentAlert struct {
