@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -872,6 +873,118 @@ func TestAgentLogs(t *testing.T) {
 			if tc.useID {
 				assert.False(t, lookupCalled, "lookup should be skipped when --id is provided")
 			}
+		})
+	}
+}
+
+// TestAgentLogsPaging runs the command against a server that keeps lines and
+// answers each request as Loki does, so it covers the requests after the first
+// and the notes that only paging prints.
+func TestAgentLogsPaging(t *testing.T) {
+	base := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	distinct := func(n int) []logEntry {
+		entries := make([]logEntry, n)
+		for i := range entries {
+			entries[i] = logEntry{Timestamp: formatLogTime(base.Add(time.Duration(i) * time.Millisecond)), Message: fmt.Sprintf("line %d", i)}
+		}
+		return entries
+	}
+	burstAt := base.Add(time.Hour)
+	burst := distinct(10)
+	for i := range agentLogsBatchLines + 3 {
+		burst = append(burst, logEntry{Timestamp: formatLogTime(burstAt), Message: fmt.Sprintf("burst %d", i)})
+	}
+	lines6000 := distinct(6000)
+	oldestOfFirstBatch, err := time.Parse(time.RFC3339, lines6000[6000-agentLogsBatchLines].Timestamp)
+	require.NoError(t, err)
+
+	cases := []struct {
+		name         string
+		stored       []logEntry
+		ignoreUntil  bool
+		limit        int
+		wantLines    int
+		wantRequests int
+		// wantSecondUntil is the until the second request sends, or zero to skip the check.
+		wantSecondUntil time.Time
+		wantErrOut      func(start time.Time) string
+	}{
+		{
+			name: "paging past one batch keeps since and ends just past the oldest line", stored: lines6000, limit: 5500,
+			wantLines: 5500, wantRequests: 2, wantSecondUntil: oldestOfFirstBatch.Add(time.Nanosecond),
+			wantErrOut: func(start time.Time) string {
+				return msgLogsCapped(5500, agentLogsDefaultWindow, start, time.Time{}) + "\n"
+			},
+		},
+		{
+			name: "a fallback that ignores until on the second batch says older lines can't be read", stored: lines6000, ignoreUntil: true, limit: 6000,
+			wantLines: agentLogsBatchLines, wantRequests: 2,
+			wantErrOut: func(time.Time) string { return msgLogsCannotPage(agentLogsBatchLines) + "\n" },
+		},
+		{
+			name: "an instant with more lines than a batch is skipped with a note", stored: burst, limit: 6000,
+			wantLines: agentLogsBatchLines + 10, wantRequests: 3,
+			wantErrOut: func(time.Time) string { return msgLogsInstantSkipped(agentLogsBatchLines, burstAt) + "\n" },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			type logsRequest struct{ since, until string }
+			var requests []logsRequest
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.Contains(r.URL.Path, "/logs"):
+					q := r.URL.Query()
+					requests = append(requests, logsRequest{since: q.Get("since"), until: q.Get("until")})
+					n, err := strconv.Atoi(q.Get("tailLines"))
+					require.NoError(t, err)
+					var before []logEntry
+					until, _ := time.Parse(time.RFC3339, q.Get("until"))
+					for _, e := range tc.stored {
+						ts, _ := time.Parse(time.RFC3339, e.Timestamp)
+						if tc.ignoreUntil || until.IsZero() || ts.Before(until) {
+							before = append(before, e)
+						}
+					}
+					w.Header().Set("Content-Type", "application/json")
+					require.NoError(t, json.NewEncoder(w).Encode(before[max(0, len(before)-n):]))
+				case strings.Contains(r.URL.Path, "/deployments/"):
+					jsonHandler(http.StatusOK, map[string]any{"deployment": map[string]any{
+						"id":        "dep-abc-123",
+						"workloads": []any{map[string]any{"name": "my-agent-agent", "component": "agent"}},
+					}})(w, r)
+				default:
+					jsonHandler(http.StatusOK, map[string]any{"deployments": []any{
+						map[string]any{"id": "dep-abc-123", "name": "my-agent", "display_name": "my-agent", "build_id": "abc12345", "status": "active", "created_at": "2026-01-01T10:00:00Z"},
+					}, "count": 1})(w, r)
+				}
+			})
+			setupAgentTest(t, handler)
+			setAgentTargetName(t, agentLogsCmd, "my-agent")
+			require.NoError(t, agentLogsCmd.Flags().Set("limit", strconv.Itoa(tc.limit)))
+			t.Cleanup(func() {
+				agentLogsCmd.Flags().Set("limit", strconv.Itoa(agentLogsDefaultLines)) //nolint:errcheck
+				agentLogsCmd.Flags().Lookup("limit").Changed = false
+			})
+			out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+			agentLogsCmd.SetOut(out)
+			agentLogsCmd.SetErr(errOut)
+			t.Cleanup(func() { agentLogsCmd.SetErr(nil) })
+			agentLogsCmd.SetContext(context.Background())
+
+			require.NoError(t, runAgentLogs(agentLogsCmd, nil))
+			require.Len(t, requests, tc.wantRequests)
+			for _, req := range requests[1:] {
+				assert.Equal(t, requests[0].since, req.since, "every batch reads the same window start")
+				assert.NotEmpty(t, req.until, "batches after the first end at the previous batch's oldest line")
+			}
+			if !tc.wantSecondUntil.IsZero() {
+				assert.Equal(t, formatLogTime(tc.wantSecondUntil), requests[1].until)
+			}
+			assert.Equal(t, tc.wantLines, strings.Count(out.String(), "\n"))
+			start, err := time.Parse(time.RFC3339, requests[0].since)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantErrOut(start), errOut.String())
 		})
 	}
 }

@@ -144,6 +144,8 @@ func TestPageLogs(t *testing.T) {
 		name         string
 		stored       []logEntry
 		limit, batch int
+		// cap is a lower per-request limit the server applies, or zero for none.
+		cap          int
 		wantCount    int
 		wantMore     bool
 		wantSkipped  time.Time
@@ -151,7 +153,9 @@ func TestPageLogs(t *testing.T) {
 		// want is the lines expected when they aren't simply the newest stored.
 		want []logEntry
 	}{
-		{name: "one batch that isn't full reads the whole window", stored: ties, limit: 500, batch: 500, wantCount: len(ties), wantRequests: 1},
+		{name: "one batch that isn't full reads the whole window", stored: ties, limit: 500, batch: 1000, wantCount: len(ties), wantRequests: 1},
+		{name: "a short reply to a full-size request is confirmed by one more", stored: ties, limit: 500, batch: 500, wantCount: len(ties), wantRequests: 2},
+		{name: "a server that caps below the batch is paged at its cap", stored: ties, limit: 500, batch: 8, cap: 5, wantCount: len(ties)},
 		{name: "a full batch at the limit stops and says there may be more", stored: ties, limit: 5, batch: 5, wantCount: 5, wantMore: true, wantRequests: 1},
 		{name: "ties across batch ends are neither skipped nor repeated", stored: ties, limit: 500, batch: 4, wantCount: len(ties)},
 		{name: "the limit holds when paging stops inside an instant", stored: ties, limit: 15, batch: 4, wantCount: 15, wantMore: true},
@@ -162,7 +166,12 @@ func TestPageLogs(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			requests := 0
-			res, err := pageLogs(fakeLoki(tc.stored, rand.New(rand.NewPCG(1, 2)), &requests), time.Time{}, tc.limit, tc.batch)
+			fetch := fakeLoki(tc.stored, rand.New(rand.NewPCG(1, 2)), &requests)
+			if tc.cap != 0 {
+				uncapped := fetch
+				fetch = func(until time.Time, n int) ([]logEntry, error) { return uncapped(until, min(n, tc.cap)) }
+			}
+			res, err := pageLogs(fetch, time.Time{}, tc.limit, tc.batch)
 			require.NoError(t, err)
 			want := tc.want
 			if want == nil {

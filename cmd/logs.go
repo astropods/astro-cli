@@ -79,8 +79,11 @@ type logPages struct {
 //
 // Loki's end is exclusive, so each request ends 1ns past the previous batch's
 // oldest line and the lines at that instant come back again; seen drops them.
-// Every request asks for a full batch, so a batch that is all one instant means
-// the instant holds at least a batch of lines, not that the limit was near.
+// The step needs the server's full nanosecond timestamps; astro-server writes
+// Loki's own time as RFC3339Nano. Every request asks for a full batch, so a batch
+// that is all one instant means the instant holds at least a batch of lines, not
+// that the limit was near. A short reply to a request for batch lines ends the
+// window only once a request adds nothing new, in case the server caps lower.
 func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, error) {
 	var res logPages
 	var pages [][]logEntry
@@ -113,7 +116,7 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 		}
 		pages = append(pages, fresh)
 		total += len(fresh)
-		if len(entries) < n {
+		if len(entries) < n && (n < batch || len(fresh) == 0) {
 			break
 		}
 		if total >= limit || oldest.IsZero() {
@@ -122,7 +125,9 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 		}
 		if oldest.Equal(latest) {
 			// The whole batch is one instant: skip the rest of it rather than read this batch forever.
-			res.Skipped = oldest
+			if len(entries) == n {
+				res.Skipped = oldest
+			}
 			until = oldest
 			clear(seen)
 			continue

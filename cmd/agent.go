@@ -30,7 +30,8 @@ const agentLogsDefaultLines = 500
 // agentLogsMaxLines bounds --limit, since every line is held until the last batch arrives.
 const agentLogsMaxLines = 50000
 
-// agentLogsBatchLines is the most lines the server returns per request (its maxLogTailLines).
+// agentLogsBatchLines is the most lines the server returns per request: astro-server's
+// maxLogTailLines, and Loki's default max_entries_limit_per_query.
 const agentLogsBatchLines = 5000
 
 // agentServerURLOverride is set in tests to redirect API calls to a test server.
