@@ -115,7 +115,12 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 	total := 0
 	// held is the previous batch's oldest lines, which the next batch reads again.
 	var held []logEntry
-	for {
+	var prevUntil time.Time
+	for requests := 0; ; requests++ {
+		if requests > 0 && !prevUntil.IsZero() && !until.Before(prevUntil) {
+			return res, errLogsPagingStalled(until)
+		}
+		prevUntil = until
 		entries, err := fetch(until, n)
 		if err != nil {
 			return res, err
@@ -169,6 +174,11 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 			continue
 		}
 		clear(seen)
+		if cut.Equal(latest) {
+			// Older lines came back too, so this batch holds every line at cut.
+			until = cut
+			continue
+		}
 		for _, e := range entries {
 			if t, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && t.Equal(cut) {
 				seen[e]++

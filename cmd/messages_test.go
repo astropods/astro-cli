@@ -138,6 +138,7 @@ func TestLogsPagingMessages(t *testing.T) {
 	assert.Equal(t, "Showed the newest 5000 lines. This cluster does not store logs in Loki, so older lines can't be read.", msgLogsCannotPage(5000))
 	assert.Equal(t, "At least 5000 lines share the time 2026-01-02T15:00:00.5Z, so some lines from that instant may be missing.", msgLogsInstantSkipped(5000, time.Date(2026, 1, 2, 15, 0, 0, 500_000_000, time.UTC)))
 	assert.EqualError(t, errLogsLimitOutOfRange(0, 50000), "--limit must be from 1 to 50000, got 0")
+	assert.EqualError(t, errLogsPagingStalled(time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)), "reading logs stopped moving back at 2026-01-02T15:00:00Z, so the CLI stopped; please report this")
 	assert.EqualError(t, errLogsLimitWithTail(), "--limit cannot be used with --tail, which streams every new line")
 }
 

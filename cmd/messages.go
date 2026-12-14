@@ -2355,6 +2355,10 @@ func msgLogsInstantSkipped(batch int, at time.Time) string {
 	return fmt.Sprintf("At least %d lines share the time %s, so some lines from that instant may be missing.", batch, formatLogTime(at))
 }
 
+func errLogsPagingStalled(until time.Time) error {
+	return fmt.Errorf("reading logs stopped moving back at %s, so the CLI stopped; please report this", formatLogTime(until))
+}
+
 func errLogsLimitWithTail() error {
 	return errors.New("--limit cannot be used with --tail, which streams every new line")
 }

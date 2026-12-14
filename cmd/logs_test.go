@@ -267,6 +267,57 @@ func TestPageLogs_RecoversLokisInexactEdge(t *testing.T) {
 	}
 }
 
+func TestPageLogs_MovesPastAnInstantThatFillsAllButTheOverlap(t *testing.T) {
+	offsets := []int{0, 1, 2, 3, 4, 5}
+	for range 19 {
+		offsets = append(offsets, 10)
+	}
+	for ns := 11; ns <= 20; ns++ {
+		offsets = append(offsets, ns)
+	}
+	stored := logsAt(offsets...)
+	requests := 0
+	loki := fakeLoki(stored, rand.New(rand.NewPCG(3, 4)), &requests)
+	fetch := func(until time.Time, n int) ([]logEntry, error) {
+		require.Less(t, requests, 30, "paging must move back each request, not repeat one")
+		return loki(until, n)
+	}
+	res, err := pageLogs(fetch, time.Time{}, 500, 20)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, stored, res.Entries, "every line once, including all 19 at the crowded instant")
+	assert.False(t, res.More)
+}
+
+// TestPageLogs_CrowdedInstants checks, over many seeds, an instant holding
+// between a batch less the overlap and a full batch of lines, which the
+// randomized tests above never build.
+func TestPageLogs_CrowdedInstants(t *testing.T) {
+	for seed := range uint64(200) {
+		rng := rand.New(rand.NewPCG(seed, 13))
+		batch := 20 + rng.IntN(40)
+		overlap := batch / 10
+		var offsets []int
+		for range 20 + rng.IntN(100) {
+			offsets = append(offsets, rng.IntN(1000))
+		}
+		at := rng.IntN(1000)
+		for range batch - overlap + rng.IntN(overlap) {
+			offsets = append(offsets, at)
+		}
+		slices.Sort(offsets)
+		stored := logsAt(offsets...)
+		requests := 0
+		loki := fakeLoki(stored, rng, &requests)
+		fetch := func(until time.Time, n int) ([]logEntry, error) {
+			require.Less(t, requests, 200, "seed %d: paging must move back each request", seed)
+			return loki(until, n)
+		}
+		res, err := pageLogs(fetch, time.Time{}, len(stored)+50, batch)
+		require.NoError(t, err, "seed %d", seed)
+		assert.ElementsMatch(t, stored, res.Entries, "seed %d", seed)
+	}
+}
+
 func TestPageLogs_FallbackIgnoringUntilStops(t *testing.T) {
 	newest := logsAt(10, 11, 12, 13)
 	requests := 0
