@@ -16,6 +16,10 @@ func (f *logTimeFlag) Set(value string) error {
 		return nil
 	}
 	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		// A zero at means a duration, so the zero time itself can't be a value.
+		if t.IsZero() {
+			return errRFC3339TimeFlag(f.name, value)
+		}
 		f.at = t
 		return nil
 	}

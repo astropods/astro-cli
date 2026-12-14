@@ -26,6 +26,7 @@ func TestLogTimeFlag(t *testing.T) {
 		{name: "empty unsets it", in: ""},
 		{name: "a malformed timestamp", in: "2026-13-02T14:00:00Z", wantErr: errRFC3339TimeFlag("until", "2026-13-02T14:00:00Z")},
 		{name: "a date with no time", in: "2026-01-02", wantErr: errRFC3339TimeFlag("until", "2026-01-02")},
+		{name: "the zero time, which would read as unset", in: "0001-01-01T00:00:00Z", wantErr: errRFC3339TimeFlag("until", "0001-01-01T00:00:00Z")},
 		{name: "neither", in: "yesterday", wantErr: errLogTimeInvalid("until", "yesterday")},
 	}
 	for _, tc := range cases {
