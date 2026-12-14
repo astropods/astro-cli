@@ -965,7 +965,10 @@ func TestAgentLogsPaging(t *testing.T) {
 						return
 					}
 					n, err := strconv.Atoi(q.Get("tailLines"))
-					require.NoError(t, err)
+					if !assert.NoError(t, err, "tailLines is an integer") {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
 					var before []logEntry
 					until, _ := time.Parse(time.RFC3339, q.Get("until"))
 					for _, e := range tc.stored {
@@ -975,7 +978,7 @@ func TestAgentLogsPaging(t *testing.T) {
 						}
 					}
 					w.Header().Set("Content-Type", "application/json")
-					require.NoError(t, json.NewEncoder(w).Encode(before[max(0, len(before)-n):]))
+					assert.NoError(t, json.NewEncoder(w).Encode(before[max(0, len(before)-n):]))
 				case strings.Contains(r.URL.Path, "/deployments/"):
 					jsonHandler(http.StatusOK, map[string]any{"deployment": map[string]any{
 						"id":        "dep-abc-123",
