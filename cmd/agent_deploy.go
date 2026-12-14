@@ -30,15 +30,16 @@ type deployTemplateRequest struct {
 	Build        string `json:"build,omitempty"`
 	DeploymentID string `json:"deployment_id,omitempty"`
 	// The URL account is the blueprint's publisher; this is where the agent runs.
-	TargetAccount string                    `json:"target_account,omitempty"`
-	Interfaces    *deployTemplateInterfaces `json:"interfaces,omitempty"`
-	Variables     map[string]deployVarInput `json:"variables,omitempty"`
-	Schedules     map[string]string         `json:"schedules,omitempty"`
-	Models        map[string]string         `json:"models,omitempty"`
-	Bindings      *deployspec.Bindings      `json:"bindings,omitempty"`
-	Provisioning  *deployspec.Provisioning  `json:"provisioning,omitempty"`
-	Finalize      bool                      `json:"finalize,omitempty"`
-	ClusterID     string                    `json:"cluster_id,omitempty"`
+	TargetAccount string                               `json:"target_account,omitempty"`
+	Interfaces    *deployTemplateInterfaces            `json:"interfaces,omitempty"`
+	Variables     map[string]deployVarInput            `json:"variables,omitempty"`
+	Schedules     map[string]string                    `json:"schedules,omitempty"`
+	Ingestion     map[string]deployspec.IngestionInput `json:"ingestion,omitempty"`
+	Models        map[string]string                    `json:"models,omitempty"`
+	Bindings      *deployspec.Bindings                 `json:"bindings,omitempty"`
+	Provisioning  *deployspec.Provisioning             `json:"provisioning,omitempty"`
+	Finalize      bool                                 `json:"finalize,omitempty"`
+	ClusterID     string                               `json:"cluster_id,omitempty"`
 }
 
 type deployTemplateInterfaces struct {
@@ -62,10 +63,11 @@ type deployTemplateValidation struct {
 }
 
 type deployTemplateResponse struct {
-	Template   json.RawMessage          `json:"template"`
-	Validation deployTemplateValidation `json:"validation"`
-	Signature  string                   `json:"signature,omitempty"`
-	Schedules  map[string]string        `json:"schedules,omitempty"`
+	Template   json.RawMessage                      `json:"template"`
+	Validation deployTemplateValidation             `json:"validation"`
+	Signature  string                               `json:"signature,omitempty"`
+	Schedules  map[string]string                    `json:"schedules,omitempty"`
+	Ingestion  map[string]deployspec.IngestionInput `json:"ingestion,omitempty"`
 	Variables  map[string]struct {
 		Secret bool `json:"secret,omitempty"`
 	} `json:"variables,omitempty"`
@@ -115,6 +117,11 @@ type deployTemplateComponent struct {
 		Min  *deployTemplateSize `json:"min,omitempty"`
 		Max  *deployTemplateSize `json:"max,omitempty"`
 	} `json:"sizing,omitempty"`
+	Volume *struct {
+		Storage *struct {
+			Size string `json:"size"`
+		} `json:"storage,omitempty"`
+	} `json:"volume,omitempty"`
 }
 
 type deployTemplateSize struct {
@@ -516,8 +523,25 @@ func runBlueprintDeploy(cmd *cobra.Command, args []string) error {
 	return runDeployWithRequest(cmd, at, verbose, publisher, name, displayName, environment, req, dryRun, nil)
 }
 
+func postDeployTemplate(cmd *cobra.Command, at AccountToken, verbose bool, publisher, name string, req deployTemplateRequest) (deployTemplateResponse, error) {
+	u := apiPath(blueprintBaseURL(), publisher, "agents", name, "deployment-template")
+	var tmplResp deployTemplateResponse
+	if status, err := apiCall(cmd.Context(), http.MethodPost, u, req, at.Token, verbose, &tmplResp); err != nil {
+		if isNotFound(status, err) {
+			return tmplResp, notFoundFromTemplateErr(err, publisher, name, req.Build, publisher == at.Account)
+		}
+		if status == http.StatusForbidden {
+			if clusterErr := clusterNotAvailableFromErr(err); clusterErr != nil {
+				return tmplResp, clusterErr
+			}
+		}
+		return tmplResp, err
+	}
+	return tmplResp, nil
+}
+
 // runDeployWithRequest handles the template POST → validation → deploy POST flow.
-// Shared by blueprint deploy and agent redeploy; set req.DeploymentID to retarget an existing deployment.
+// Shared by blueprint deploy and agent deployment redeploy; set req.DeploymentID to retarget an existing deployment.
 // displayName is patched into template.target.display_name before the deploy POST when non-empty,
 // and environment's id into template.target.environment_id when non-nil.
 func runDeployWithRequest(cmd *cobra.Command, at AccountToken, verbose bool, publisher, name, displayName string, environment *blueprintEnvironment, req deployTemplateRequest, dryRun bool, checkTemplate func(deployTemplateResponse) error) error {
@@ -540,17 +564,8 @@ func runDeployWithRequest(cmd *cobra.Command, at AccountToken, verbose bool, pub
 	// the only deploy-time integrity check, so we always request it here.
 	req.Finalize = true
 
-	u := apiPath(blueprintBaseURL(), publisher, "agents", name, "deployment-template")
-	var tmplResp deployTemplateResponse
-	if status, err := apiCall(cmd.Context(), http.MethodPost, u, req, at.Token, verbose, &tmplResp); err != nil {
-		if isNotFound(status, err) {
-			return notFoundFromTemplateErr(err, publisher, name, req.Build, publisher == at.Account)
-		}
-		if status == http.StatusForbidden {
-			if clusterErr := clusterNotAvailableFromErr(err); clusterErr != nil {
-				return clusterErr
-			}
-		}
+	tmplResp, err := postDeployTemplate(cmd, at, verbose, publisher, name, req)
+	if err != nil {
 		return err
 	}
 
@@ -687,7 +702,7 @@ func missingBuildErr(account, name, buildID string, own bool) error {
 	}
 }
 
-// agent redeploy --blueprint looks only in the active account, so name --id.
+// agent deployment redeploy --blueprint looks only in the active account, so name --id.
 func environmentOccupiedErr(at AccountToken, env, publisher, name string) error {
 	if publisher != at.Account {
 		return errPublishedEnvironmentOccupied(env)

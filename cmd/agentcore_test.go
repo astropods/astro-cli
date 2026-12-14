@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const agentCoreSpecYAML = `spec: package/v1
+const agentCoreSpecYAML = `spec: blueprint/v1
 name: hello-astro
 agent:
   image: hello:latest
@@ -57,12 +57,12 @@ func TestMaybeAgentCoreDeploy_RoutesOnTheSpecRuntime(t *testing.T) {
 		},
 		{
 			name:        "no runtime annotation falls through to the server path",
-			body:        "spec: package/v1\nname: hello-astro\nagent:\n  image: hello:latest\n",
+			body:        "spec: blueprint/v1\nname: hello-astro\nagent:\n  image: hello:latest\n",
 			wantHandled: false,
 		},
 		{
 			name:        "an explicit default runtime falls through to the server path",
-			body:        "spec: package/v1\nname: hello-astro\nagent:\n  image: hello:latest\n  annotations:\n    runtime: kubernetes\n",
+			body:        "spec: blueprint/v1\nname: hello-astro\nagent:\n  image: hello:latest\n  annotations:\n    runtime: kubernetes\n",
 			wantHandled: false,
 		},
 	}
@@ -333,7 +333,7 @@ func TestParseHostPairs(t *testing.T) {
 // A frontend agent cannot run on AgentCore, and the rejection has to name the
 // agent so the operator knows which spec to change.
 func TestAgentCoreDeploy_RejectsUnsupportedCapability(t *testing.T) {
-	body := `spec: package/v1
+	body := `spec: blueprint/v1
 name: hello-astro
 agent:
   image: hello:latest

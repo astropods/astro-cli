@@ -13,11 +13,25 @@ var agentRedeployCmd = &cobra.Command{
 	RunE:  runAgentRedeploy,
 }
 
+// agentRedeployAliasCmd keeps the earlier path, ast agent redeploy, working for
+// scripts written before redeploy moved under agent deployment. It is hidden, so
+// help, the docs and the MCP tool list show only the new path.
+var agentRedeployAliasCmd = &cobra.Command{
+	Use:    "redeploy",
+	Short:  agentRedeployCmd.Short,
+	Hidden: true,
+	Args:   agentTargetArgs,
+	RunE:   runAgentRedeploy,
+}
+
 func init() {
-	agentCmd.AddCommand(agentRedeployCmd)
-	registerDeployCommonFlags(agentRedeployCmd)
-	registerAgentTargetFlags(agentRedeployCmd)
-	agentRedeployCmd.Flags().Bool("latest", false, "Redeploy the blueprint's newest published build")
+	agentDeploymentCmd.AddCommand(agentRedeployCmd)
+	agentCmd.AddCommand(agentRedeployAliasCmd)
+	for _, c := range []*cobra.Command{agentRedeployCmd, agentRedeployAliasCmd} {
+		registerDeployCommonFlags(c)
+		registerAgentTargetFlags(c)
+		c.Flags().Bool("latest", false, "Redeploy the blueprint's newest published build")
+	}
 }
 
 func runAgentRedeploy(cmd *cobra.Command, args []string) error {

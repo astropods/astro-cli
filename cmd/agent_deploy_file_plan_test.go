@@ -83,7 +83,7 @@ func TestBuildDeployPlanListsWhatTheFileLeavesOut(t *testing.T) {
 
 	assert.Empty(t, plan.Rows)
 	assert.Empty(t, plan.Resources)
-	assert.Equal(t, []string{"cluster", "models", "interfaces", "public", "variables", "schedules", "knowledge bindings", "resources"}, plan.Kept)
+	assert.Equal(t, []string{"cluster", "models", "interfaces", "public", "variables", "ingestion", "knowledge bindings", "resources"}, plan.Kept)
 }
 
 func TestBuildDeployPlanReportsANewerBuild(t *testing.T) {
@@ -189,7 +189,7 @@ func TestDeployFileDryRunPrintsThePlan(t *testing.T) {
 	out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
 
 	require.NoError(t, err)
-	assert.Contains(t, out, "    Kept: cluster, models, interfaces, public, variables, schedules, knowledge bindings, resources\n",
+	assert.Contains(t, out, "    Kept: cluster, models, interfaces, public, variables, ingestion, knowledge bindings, resources\n",
 		"main holds an agent, so its plan lists what the redeploy keeps")
 	assert.Contains(t, out, "    Defaults: ", "qa has no agent, so its plan lists what a new agent gets by default")
 	assert.Contains(t, out, msgDeployFileNothingDeployed(2))
@@ -221,4 +221,26 @@ func TestResourceNameUsesTheGroupOnlyWhenNamesCollide(t *testing.T) {
 	assert.Equal(t, "agent", resourceName("agent", keys))
 	assert.Equal(t, "journal", resourceName("knowledge.journal", keys))
 	assert.Equal(t, "models.default", resourceName("models.default", keys), "two entries named default need their group to tell them apart")
+}
+
+func TestBuildDeployPlanComparesEachIngestionFieldTheFileSets(t *testing.T) {
+	stored := planTemplate(t, `{
+		"template": {"source": {"build": "2f1c4341"}},
+		"schedules": {"nightly": "0 3 * * *"},
+		"ingestion": {"nightly": {"schedule": "0 3 * * *", "overlap": "skip", "timeout": "6h"}}
+	}`)
+	proposed := planTemplate(t, `{
+		"template": {"source": {"build": "2f1c4341"}},
+		"schedules": {"nightly": "0 4 * * *"},
+		"ingestion": {"nightly": {"schedule": "0 4 * * *", "overlap": "replace", "timeout": "6h"}}
+	}`)
+	entry := planEntry(t, "    ingestion:\n      nightly: { schedule: \"0 4 * * *\", overlap: replace }\n")
+
+	plan := buildDeployPlan(entry, &stored, proposed, false, "2f1c4341")
+
+	assert.Equal(t, []deployPlanRow{
+		{Label: "Schedule", Key: "nightly", Before: "0 3 * * *", After: "0 4 * * *"},
+		{Label: "Overlap", Key: "nightly", Before: "skip", After: "replace"},
+	}, plan.Rows, "only the ingestion fields the file sets get a row; the timeout it leaves out is kept")
+	assert.NotContains(t, plan.Kept, "ingestion")
 }

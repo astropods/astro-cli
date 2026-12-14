@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	spec "github.com/astropods/astro-spec"
@@ -122,22 +123,6 @@ func convertArgs(args map[string]string) map[string]*string {
 	return result
 }
 
-// buildModelHealthCheckTest generates the health check command for a container-mode model.
-func buildModelHealthCheckTest(healthcheck *spec.Healthcheck, port int) types.HealthCheckTest {
-	if len(healthcheck.Test) > 0 {
-		return types.HealthCheckTest(healthcheck.Test)
-	}
-
-	if healthcheck.Path != "" {
-		if port == 0 {
-			port = 8080
-		}
-		return types.HealthCheckTest([]string{"CMD-SHELL", fmt.Sprintf("curl -f http://localhost:%d%s || exit 1", port, healthcheck.Path)})
-	}
-
-	return nil
-}
-
 // buildHealthCheckTest generates the appropriate health check command
 func buildHealthCheckTest(healthcheck *spec.Healthcheck, provider string, port int) types.HealthCheckTest {
 	// If custom test command is provided, use it
@@ -235,71 +220,6 @@ func BuildProject(
 		Driver: "bridge",
 	}
 
-	// Add models that deploy a container (skip cloud and custom providers)
-	for name, model := range s.Models {
-		if !model.DeploysContainer(s.Providers) {
-			continue
-		}
-		resolved := model.ResolvedContainer()
-		serviceName := fmt.Sprintf("model-%s", name)
-		service := types.ServiceConfig{
-			Name: serviceName,
-			Networks: map[string]*types.ServiceNetworkConfig{
-				"astro-dev": nil,
-			},
-		}
-
-		// Build or image configuration
-		if model.Container != nil && model.Container.Build != nil {
-			service.Build = &types.BuildConfig{
-				Context:    filepath.Join(workingDir, model.Container.Build.Context),
-				Dockerfile: model.Container.Build.Dockerfile,
-				Target:     model.Container.Build.Target,
-				Args:       types.MappingWithEquals(convertArgs(model.Container.Build.Args)),
-				Secrets:    buildSecretsConfig(model.Container.Build.Secrets, project),
-			}
-		} else if resolved.Image != "" {
-			service.Image = resolved.Image
-		}
-
-		// Inject environment variables from resolved container
-		if len(resolved.Environment) > 0 {
-			service.Environment = make(types.MappingWithEquals)
-			for k, v := range resolved.Environment {
-				val := v
-				service.Environment[k] = &val
-			}
-		}
-
-		// Port mapping
-		if resolved.Port > 0 {
-			service.Ports = []types.ServicePortConfig{
-				{
-					Target:    uint32(resolved.Port), //nolint:gosec
-					Published: fmt.Sprintf("%d", resolved.Port),
-				},
-			}
-
-			// Healthcheck from the container's own config.
-			if healthcheck := resolved.Healthcheck; healthcheck != nil {
-				interval := types.Duration(10000000000) // 10 seconds
-				timeout := types.Duration(5000000000)   // 5 seconds
-				retries := uint64(3)
-				test := buildModelHealthCheckTest(healthcheck, resolved.Port)
-				if test != nil {
-					service.HealthCheck = &types.HealthCheckConfig{
-						Test:     test,
-						Interval: &interval,
-						Timeout:  &timeout,
-						Retries:  &retries,
-					}
-				}
-			}
-		}
-
-		project.Services[serviceName] = service
-	}
-
 	// Add knowledge stores that deploy a container (skip cloud and custom providers)
 	for name, knowledge := range s.Knowledge {
 		if !knowledge.DeploysContainer(s.Providers) {
@@ -327,32 +247,12 @@ func BuildProject(
 			service.Image = container.Image
 		}
 
-		// Port mapping
-		if container.Port > 0 {
+		if knowledge.Container != nil && knowledge.Container.Port > 0 {
 			service.Ports = []types.ServicePortConfig{
 				{
-					Target:    uint32(container.Port), //nolint:gosec
-					Published: fmt.Sprintf("%d", container.Port),
+					Target:    uint32(knowledge.Container.Port), //nolint:gosec
+					Published: fmt.Sprintf("%d", knowledge.Container.Port),
 				},
-			}
-		} else if knowledge.Provider == "qdrant" {
-			// Expose Qdrant dashboard on default port in dev mode
-			qdrantPort := spec.GetProvider("qdrant").DefaultPort
-			service.Ports = []types.ServicePortConfig{
-				{
-					Target:    uint32(qdrantPort), //nolint:gosec
-					Published: fmt.Sprintf("%d", qdrantPort),
-				},
-			}
-		}
-
-		// Publish extra ports defined by the provider (e.g. Neo4j bolt on 7687)
-		if prov := spec.GetProvider(knowledge.Provider); len(prov.ExtraPorts) > 0 {
-			for _, ep := range prov.ExtraPorts {
-				service.Ports = append(service.Ports, types.ServicePortConfig{
-					Target:    uint32(ep.Port), //nolint:gosec
-					Published: fmt.Sprintf("%d", ep.Port),
-				})
 			}
 		}
 
@@ -434,49 +334,6 @@ func BuildProject(
 		}
 
 		project.Services[serviceName] = service
-	}
-
-	// Add tools that deploy a container (skip cloud and custom providers)
-	for name, tool := range s.Integrations {
-		if !tool.DeploysContainer(s.Providers) {
-			continue
-		}
-		if tool.Container != nil {
-			serviceName := fmt.Sprintf("tool-%s", name)
-			service := types.ServiceConfig{
-				Name:  serviceName,
-				Image: tool.Container.Image,
-				Networks: map[string]*types.ServiceNetworkConfig{
-					"astro-dev": nil,
-				},
-			}
-
-			if tool.Container.Port > 0 {
-				service.Ports = []types.ServicePortConfig{
-					{
-						Target:    uint32(tool.Container.Port), //nolint:gosec
-						Published: fmt.Sprintf("%d", tool.Container.Port),
-					},
-				}
-			}
-
-			// Inject integration inputs (from ast configure / .env, with default fallback)
-			for _, inp := range tool.Inputs {
-				val := inp.Default
-				if v, ok := envVars[inp.Name]; ok {
-					val = v
-				}
-				if val != "" {
-					if service.Environment == nil {
-						service.Environment = make(types.MappingWithEquals)
-					}
-					v := val
-					service.Environment[inp.Name] = &v
-				}
-			}
-
-			project.Services[serviceName] = service
-		}
 	}
 
 	// Add interface services (messaging sidecar, grpc services, etc.)
@@ -612,7 +469,7 @@ func BuildProject(
 		}
 
 		// Environment variables - inherit from agent
-		service.Environment = BuildEnvironment(s, envVars)
+		service.Environment = withoutAgentPortEnv(BuildEnvironment(s, envVars))
 		for k, v := range ingestion.Container.Environment {
 			val := v
 			service.Environment[k] = &val
@@ -719,13 +576,7 @@ func BuildProject(
 		})
 	}
 
-	// If the agent serves its own frontend, publish the configured dev port (default 80).
-	if s.Agent.HasFrontend() {
-		agentService.Ports = append(agentService.Ports, types.ServicePortConfig{
-			Target:    FrontendTargetPort(s),
-			Published: FrontendHostPort,
-		})
-	}
+	agentService.Ports = append(agentService.Ports, agentPortConfigs(s, project, agentService.Ports)...)
 
 	// Add agent service last
 	project.Services["agent"] = agentService
@@ -802,65 +653,48 @@ func BuildEnvironment(s *spec.AstroSpec, envVars map[string]string) types.Mappin
 		}
 	}
 
-	// Auto-inject connection strings for container-deploying components.
-	for name, model := range s.Models {
-		if !model.DeploysContainer(s.Providers) {
-			// Cloud provider credentials are injected via CloudCredentialKeys above.
-			continue
-		}
-
-		serviceName := fmt.Sprintf("model-%s", name)
-		resolved := model.ResolvedContainer()
-		port := fmt.Sprintf("%d", resolved.Port)
-		if resolved.Port == 0 {
-			port = "8080"
-		}
-
-		// Container-mode model connection env vars.
-		envPrefix := "MODEL_" + strings.ToUpper(name)
-		env[envPrefix+"_HOST"] = &serviceName
-		env[envPrefix+"_PORT"] = &port
-		modelURL := fmt.Sprintf("http://%s:%s", serviceName, port)
-		env[envPrefix+"_URL"] = &modelURL
-	}
-
 	for name, knowledge := range s.Knowledge {
 		if !knowledge.DeploysContainer(s.Providers) {
-			// Cloud provider credentials are injected via CloudCredentialKeys above.
 			continue
 		}
-
-		serviceName := fmt.Sprintf("knowledge-%s", name)
-
+		host := fmt.Sprintf("knowledge-%s", name)
 		prov := spec.GetProvider(knowledge.Provider)
+		port := knowledge.ResolvedContainer().Port
 		if prov.EnvPrefix != "" {
-			hostKey := prov.EnvPrefix + "_HOST"
-			portKey := prov.EnvPrefix + "_PORT"
-			env[hostKey] = &serviceName
-			port := fmt.Sprintf("%d", prov.ConnectPort())
-			env[portKey] = &port
+			port = prov.ConnectPort()
+		}
+		portStr := fmt.Sprintf("%d", port)
+		url := ""
+		if prov.URLScheme != "" {
+			url = fmt.Sprintf("%s://%s:%d", prov.URLScheme, host, port)
+		}
 
-			// For postgres, mirror prod and inject the full USER/PASSWORD/DB
-			// triple so the agent can connect without the user having to
-			// declare them as inputs. Sidecar gets the same values via
-			// BuildProject's postgres block — keep these in sync.
-			if knowledge.Provider == "postgres" {
-				user, password, dbName := postgresDevCredentials(s, envVars)
-				env["POSTGRES_USER"] = &user
-				env["POSTGRES_PASSWORD"] = &password
-				env["POSTGRES_DB"] = &dbName
+		for _, key := range spec.AgentKeysForComponent(s, "knowledge", name) {
+			switch {
+			case strings.HasSuffix(key, "_HOST"):
+				env[key] = &host
+				if knowledge.Provider == "postgres" {
+					user, password, dbName := postgresDevCredentials(s, envVars)
+					base := strings.TrimSuffix(key, "HOST")
+					env[base+"USER"] = &user
+					env[base+"PASSWORD"] = &password
+					env[base+"DB"] = &dbName
+				}
+			case strings.HasSuffix(key, "_PORT") && port > 0:
+				env[key] = &portStr
+			case strings.HasSuffix(key, "_URL"):
+				env[key] = &url
 			}
 		}
 	}
 
-	// Cloud-integration credentials are injected via CloudCredentialKeys above.
-
-	// Custom-provider variables — names come from spec.CustomProviderCredentialKeys,
-	// the same source of truth the deployer uses in prod. Resolver-correct names
-	// only: agent code (and .env entries) must use the prefixed name.
-	for credKey := range spec.CustomProviderCredentialKeys(s) {
-		if val, ok := envVars[credKey]; ok {
-			env[credKey] = &val
+	for key, pv := range spec.CustomProviderVariableKeys(s) {
+		val := pv.Variable.Default
+		if v, ok := envVars[key]; ok {
+			val = v
+		}
+		if val != "" {
+			env[key] = &val
 		}
 	}
 
@@ -912,28 +746,80 @@ func BuildEnvironment(s *spec.AstroSpec, envVars map[string]string) types.Mappin
 		env["GRPC_SERVER_ADDR"] = &grpcAddr
 	}
 
-	// Frontend agents: inject PORT so frameworks that read process.env.PORT
-	// (Express, FastAPI, etc.) bind to the port the compose builder publishes
-	// — the dev override when set, otherwise 80 (matching the prod contract).
-	if s.Agent.HasFrontend() {
-		port := "80"
-		if s.Dev != nil && s.Dev.Interfaces != nil && s.Dev.Interfaces.Frontend != nil && s.Dev.Interfaces.Frontend.Port != 0 {
-			port = fmt.Sprintf("%d", s.Dev.Interfaces.Frontend.Port)
-		}
+	for k, v := range s.Agent.PortEnv() {
+		env[k] = &v
+	}
+	if p := legacyDevFrontendPort(s); p != 0 {
+		port := strconv.Itoa(p)
 		env["PORT"] = &port
+		env[spec.PortEnvName(spec.DefaultFrontendPortName)] = &port
 	}
 
 	return env
 }
 
-// FrontendTargetPort is the container port the agent's frontend listens on.
-func FrontendTargetPort(s *spec.AstroSpec) uint32 {
-	if s.Dev != nil && s.Dev.Interfaces != nil && s.Dev.Interfaces.Frontend != nil {
-		if p := s.Dev.Interfaces.Frontend.Port; p > 0 && p <= 65535 {
-			return uint32(p)
+func agentPortConfigs(s *spec.AstroSpec, project *types.Project, agentPorts []types.ServicePortConfig) []types.ServicePortConfig {
+	claimed := map[string]bool{}
+	for _, svc := range project.Services {
+		for _, p := range svc.Ports {
+			claimed[p.Published] = true
 		}
 	}
-	return 80
+	for _, p := range agentPorts {
+		claimed[p.Published] = true
+	}
+	frontendName := s.Agent.FrontendPortName()
+	if frontendName != "" {
+		claimed[FrontendHostPort] = true
+	}
+	var out []types.ServicePortConfig
+	for _, name := range s.Agent.SortedPortNames() {
+		if name == frontendName {
+			out = append(out, types.ServicePortConfig{Target: FrontendTargetPort(s), Published: FrontendHostPort})
+			continue
+		}
+		p := s.Agent.ResolvedPorts()[name]
+		published := strconv.Itoa(p.Port)
+		if claimed[published] {
+			published = ""
+		}
+		claimed[published] = true
+		out = append(out, types.ServicePortConfig{Target: uint32(p.Port), Published: published}) //nolint:gosec
+	}
+	return out
+}
+
+func withoutAgentPortEnv(env types.MappingWithEquals) types.MappingWithEquals {
+	delete(env, "PORT")
+	for k := range env {
+		if strings.HasPrefix(k, spec.PortEnvPrefix) {
+			delete(env, k)
+		}
+	}
+	return env
+}
+
+func FrontendTargetPort(s *spec.AstroSpec) uint32 {
+	if p := legacyDevFrontendPort(s); p != 0 {
+		return uint32(p) //nolint:gosec
+	}
+	if _, p, ok := s.Agent.FrontendPort(); ok {
+		return uint32(p.Port) //nolint:gosec
+	}
+	return 0
+}
+
+func legacyDevFrontendPort(s *spec.AstroSpec) int {
+	if len(s.Agent.Ports) > 0 || !s.Agent.UsesDefaultFrontendPort() {
+		return 0
+	}
+	if s.Dev == nil || s.Dev.Interfaces == nil || s.Dev.Interfaces.Frontend == nil {
+		return 0
+	}
+	if p := s.Dev.Interfaces.Frontend.Port; p > 0 && p <= 65535 {
+		return p
+	}
+	return 0
 }
 
 // buildMessagingPorts creates port mappings for the astro-messaging sidecar

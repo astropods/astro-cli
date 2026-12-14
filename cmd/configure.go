@@ -284,7 +284,7 @@ func runConfigure(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	astroSpec, err := spec.ParseSpec(specPath)
+	astroSpec, err := parseSpec(specPath)
 	if err != nil {
 		return fmt.Errorf("failed to parse spec: %w", err)
 	}
@@ -343,20 +343,16 @@ func runConfigure(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	// Non-secret custom provider variables (injected as plain env vars)
 	var providerPlainVars []varEntry
-	for provName, cp := range referencedCustomProviders(astroSpec) {
-		prefix := spec.SanitizeEnvName(provName)
-		for _, v := range cp.Variables {
-			if v.Secret {
-				continue // already covered by AllCredentialKeys above
-			}
-			providerPlainVars = append(providerPlainVars, varEntry{
-				key:         prefix + "_" + v.Name,
-				description: v.Description,
-				secret:      false,
-			})
+	for key, pv := range spec.CustomProviderVariableKeys(astroSpec) {
+		if pv.Variable.Secret {
+			continue
 		}
+		providerPlainVars = append(providerPlainVars, varEntry{
+			key:         key,
+			description: pv.Variable.Description,
+			secret:      false,
+		})
 	}
 	sort.Slice(providerPlainVars, func(i, j int) bool { return providerPlainVars[i].key < providerPlainVars[j].key })
 	credVars = append(credVars, providerPlainVars...)
@@ -525,7 +521,7 @@ func runConfigureFlags(cmd *cobra.Command, importFile string, setVals, fileVals,
 		if err != nil {
 			return err
 		}
-		astroSpec, err := spec.ParseSpec(specPath)
+		astroSpec, err := parseSpec(specPath)
 		if err != nil {
 			return fmt.Errorf("failed to parse spec: %w", err)
 		}

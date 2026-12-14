@@ -49,9 +49,9 @@ name: my-agent
 It declares:
 
 - **agent** — Agent runtime: build (e.g. `context: .`, `dockerfile: Dockerfile`) or a pre-built `image`.
-- **models** (optional) — Self-hosted models.
+- **models** (optional) — Models the agent calls, each through a provider such as `anthropic` or `gateway`.
 - **knowledge** (optional) — Vector stores, KV stores, graph DBs; pre-built images (e.g. Qdrant, Redis) or custom builds.
-- **integrations** — Services needed to run the agent. Credentials from `ast project configure`.
+- **integrations** — Services the agent calls through a provider such as `github`. Credentials from `ast project configure`.
 - **interfaces** — How users talk to the agent: `web` (local UI), Slack, HTTP APIs. Config from `ast project configure`.
 - **ingestion** (optional) — Data pipelines with cron, manual, or startup triggers.
 
@@ -132,6 +132,27 @@ included, so a PEM key or certificate needs no pasting:
 and at most 256 KB; convert a binary certificate to PEM first. A key can't be
 given to both `--var` and `--var-from-file`. `ast project configure` takes the
 same flag to save the value locally.
+
+### `chat` — Send one message to an agent
+
+Send one prompt and print the reply. The command needs no terminal, so a
+script or a coding agent can run it.
+
+```bash
+ast chat "What changed today?"                       # the local agent of this directory
+ast chat --name my-agent "What changed today?"       # a deployed agent, as you
+ast chat --conversation <id> "And yesterday?"        # a follow-up in the same conversation
+```
+
+With no `--name`, `--id` or `--env`, the message goes to the agent that
+`ast project start` runs for the current directory, with no sign-in. If no
+agent runs there, the command fails and sends nothing. It never falls back to
+a deployed agent.
+
+Only the reply goes to stdout. On a terminal it streams. Otherwise it prints
+once the turn ends, without text the agent replaced. The conversation ID goes
+to stderr. A failed turn prints its reason on stderr and exits non-zero. A turn
+that sends no reply text for 15 minutes fails, as it does in web chat.
 
 ### `push` — Build, package, and register with Astropods
 
