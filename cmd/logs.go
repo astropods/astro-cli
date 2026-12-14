@@ -60,6 +60,21 @@ func logTimeSpan(entries []logEntry) (oldest, latest time.Time) {
 	return oldest, latest
 }
 
+// logCut returns the time of the line k places above the oldest, or the oldest time when fewer lines parse.
+func logCut(entries []logEntry, k int) time.Time {
+	times := make([]time.Time, 0, len(entries))
+	for _, e := range entries {
+		if t, err := time.Parse(time.RFC3339, e.Timestamp); err == nil {
+			times = append(times, t)
+		}
+	}
+	if len(times) == 0 {
+		return time.Time{}
+	}
+	slices.SortFunc(times, time.Time.Compare)
+	return times[min(k, len(times)-1)]
+}
+
 // logFetch reads the newest n lines before until (now when zero), oldest first.
 type logFetch func(until time.Time, n int) ([]logEntry, error)
 
@@ -77,10 +92,16 @@ type logPages struct {
 
 // pageLogs reads the newest limit lines before until, at most batch lines per request.
 //
-// Loki's end is exclusive, so each request ends 1ns past the previous batch's
-// oldest line and the lines at that instant come back again; seen drops them.
-// The step needs the server's full nanosecond timestamps; astro-server writes
-// Loki's own time as RFC3339Nano. Every request asks for a full batch, so a batch
+// Loki's end is exclusive, so each request ends 1ns past the cut it chose and
+// the lines at that instant come back again; seen drops them. The step needs the
+// server's full nanosecond timestamps; astro-server writes Loki's own time as
+// RFC3339Nano.
+//
+// Loki's newest-n reply is not exact near its oldest line: on prod it left out up
+// to about a hundred of the true newest lines there and returned older ones in
+// their place. So each full batch drops its oldest overlap lines (a tenth of a
+// batch) and the next request reads them again, and a request asks for overlap
+// more lines than the limit needs. Every request asks for a full batch, so a batch
 // that is all one instant means the instant holds at least a batch of lines, not
 // that the limit was near. A short reply to a request for batch lines ends the
 // window only once a request adds nothing new, in case the server caps lower.
@@ -89,8 +110,11 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 	var pages [][]logEntry
 	// seen counts the lines at the boundary instant already kept, by content.
 	seen := map[logEntry]int{}
-	n := min(limit, batch)
+	overlap := batch / 10
+	n := min(limit+overlap, batch)
 	total := 0
+	// held is the previous batch's oldest lines, which the next batch reads again.
+	var held []logEntry
 	for {
 		entries, err := fetch(until, n)
 		if err != nil {
@@ -102,30 +126,42 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 			if len(pages) == 0 {
 				pages = append(pages, entries)
 			} else {
+				pages = append(pages, held)
 				res.More = true
 			}
 			break
 		}
+		full := len(entries) == n
+		cut := oldest
+		if full {
+			cut = logCut(entries, overlap)
+		}
 		fresh := make([]logEntry, 0, len(entries))
+		held = nil
 		for _, e := range entries {
 			if seen[e] > 0 {
 				seen[e]--
+				continue
+			}
+			if t, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && t.Before(cut) {
+				held = append(held, e)
 				continue
 			}
 			fresh = append(fresh, e)
 		}
 		pages = append(pages, fresh)
 		total += len(fresh)
-		if len(entries) < n && (n < batch || len(fresh) == 0) {
+		if !full && (n < batch || len(fresh) == 0) {
 			break
 		}
 		if total >= limit || oldest.IsZero() {
+			pages = append(pages, held)
 			res.More = true
 			break
 		}
 		if oldest.Equal(latest) {
 			// The whole batch is one instant: skip the rest of it rather than read this batch forever.
-			if len(entries) == n {
+			if full {
 				res.Skipped = oldest
 			}
 			until = oldest
@@ -134,11 +170,11 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 		}
 		clear(seen)
 		for _, e := range entries {
-			if t, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && t.Equal(oldest) {
+			if t, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && t.Equal(cut) {
 				seen[e]++
 			}
 		}
-		until = oldest.Add(time.Nanosecond)
+		until = cut.Add(time.Nanosecond)
 	}
 	slices.Reverse(pages)
 	res.Entries = slices.Concat(pages...)

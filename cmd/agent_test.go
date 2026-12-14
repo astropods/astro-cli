@@ -641,7 +641,8 @@ func TestAgentLogs(t *testing.T) {
 	}
 	logsPayload := `[{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}]`
 	ssePayload := "data: {\"timestamp\":\"2026-01-01T10:00:00Z\",\"level\":\"\",\"message\":\"agent started\"}\n\n"
-	fullPage := make([]string, agentLogsDefaultLines)
+	// fullPage fills the first request, which asks for the limit plus the overlap.
+	fullPage := make([]string, agentLogsDefaultLines+agentLogsBatchLines/10)
 	for i := range fullPage {
 		fullPage[i] = `{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}`
 	}
@@ -708,7 +709,7 @@ func TestAgentLogs(t *testing.T) {
 		{name: "--since takes a timestamp and sends it as written, in UTC", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--until alone counts the default window back from it", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: time.Hour + agentLogsDefaultWindow, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "a full page with fixed ends names them in the cap note", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsDefaultLines, 0, sinceTime, untilTime) + "\n", wantWorkload: "my-agent-agent"},
-		{name: "--limit asks the server for that many lines", limit: "1200", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantTailLines: "1200", wantOut: "agent started", wantWorkload: "my-agent-agent"},
+		{name: "--limit asks the server for that many lines and the overlap", limit: "1200", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantTailLines: "1700", wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--limit cannot be combined with --tail", tail: true, limit: "100", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitWithTail().Error()},
 		{name: "--limit rejects zero", limit: "0", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitOutOfRange(0, agentLogsMaxLines).Error()},
 		{name: "--limit rejects more than the most it holds", limit: "50001", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitOutOfRange(50001, agentLogsMaxLines).Error()},
@@ -895,7 +896,8 @@ func TestAgentLogsPaging(t *testing.T) {
 		burst = append(burst, logEntry{Timestamp: formatLogTime(burstAt), Message: fmt.Sprintf("burst %d", i)})
 	}
 	lines6000 := distinct(6000)
-	oldestOfFirstBatch, err := time.Parse(time.RFC3339, lines6000[6000-agentLogsBatchLines].Timestamp)
+	// The first batch's oldest tenth is read again, so the second request ends just past the cut above it.
+	cutOfFirstBatch, err := time.Parse(time.RFC3339, lines6000[6000-agentLogsBatchLines+agentLogsBatchLines/10].Timestamp)
 	require.NoError(t, err)
 
 	cases := []struct {
@@ -910,8 +912,8 @@ func TestAgentLogsPaging(t *testing.T) {
 		wantErrOut      func(start time.Time) string
 	}{
 		{
-			name: "paging past one batch keeps since and ends just past the oldest line", stored: lines6000, limit: 5500,
-			wantLines: 5500, wantRequests: 2, wantSecondUntil: oldestOfFirstBatch.Add(time.Nanosecond),
+			name: "paging past one batch keeps since and ends just past the cut", stored: lines6000, limit: 5500,
+			wantLines: 5500, wantRequests: 2, wantSecondUntil: cutOfFirstBatch.Add(time.Nanosecond),
 			wantErrOut: func(start time.Time) string {
 				return msgLogsCapped(5500, agentLogsDefaultWindow, start, time.Time{}) + "\n"
 			},

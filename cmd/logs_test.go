@@ -127,6 +127,26 @@ func fakeLoki(stored []logEntry, rng *rand.Rand, requests *int) logFetch {
 	}
 }
 
+// inexactLoki is fakeLoki with prod Loki's edge: a reply cut short by n leaves
+// out drop lines among the region lines just above its oldest, and returns the
+// drop lines below the cut in their place.
+func inexactLoki(stored []logEntry, rng *rand.Rand, requests *int, drop, region int) logFetch {
+	exact := fakeLoki(stored, rng, requests)
+	return func(until time.Time, n int) ([]logEntry, error) {
+		wide, err := exact(until, n+drop)
+		if err != nil || len(wide) < n+drop {
+			*requests--
+			return exact(until, n)
+		}
+		page := slices.Clone(wide)
+		for range drop {
+			i := 2*drop + rng.IntN(region)
+			page = slices.Delete(page, i, i+1)
+		}
+		return page[len(page)-n:], nil
+	}
+}
+
 func timestamps(entries []logEntry) []string {
 	out := make([]string, len(entries))
 	for i, e := range entries {
@@ -218,6 +238,31 @@ func TestPageLogs_MatchesOneLargeRead(t *testing.T) {
 		if limit > len(stored) {
 			assert.ElementsMatch(t, want, res.Entries, "seed %d", seed)
 			assert.False(t, res.More, "seed %d", seed)
+		}
+	}
+}
+
+// TestPageLogs_RecoversLokisInexactEdge checks the overlap against a server that
+// leaves out lines near the oldest end of each truncated reply, as prod Loki does.
+func TestPageLogs_RecoversLokisInexactEdge(t *testing.T) {
+	for seed := range uint64(200) {
+		rng := rand.New(rand.NewPCG(seed, 11))
+		offsets := make([]int, 300+rng.IntN(300))
+		for i := range offsets {
+			offsets[i] = rng.IntN(len(offsets) * 2)
+		}
+		slices.Sort(offsets)
+		stored := logsAt(offsets...)
+		batch := 60 + rng.IntN(60)
+		drop := 1 + rng.IntN(2)
+		limit := 1 + rng.IntN(len(stored)+20)
+		requests := 0
+		res, err := pageLogs(inexactLoki(stored, rng, &requests, drop, batch/10-2*drop), time.Time{}, limit, batch)
+		require.NoError(t, err)
+		want := stored[max(0, len(stored)-limit):]
+		assert.Equal(t, timestamps(want), timestamps(res.Entries), "seed %d", seed)
+		if limit >= len(stored) {
+			assert.ElementsMatch(t, want, res.Entries, "seed %d", seed)
 		}
 	}
 }
