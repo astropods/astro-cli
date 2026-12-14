@@ -101,7 +101,9 @@ func resolveLogWindow(since, until *logTimeFlag, sinceSet, untilSet bool, now ti
 		w.Start = now.Add(-length)
 	}
 	switch {
-	case w.End.IsZero() && !w.Start.Before(now):
+	case !w.Start.Before(now) && untilSet && !sinceSet:
+		return logWindow{}, errLogsUntilInFuture(w.End)
+	case !w.Start.Before(now):
 		return logWindow{}, errLogsSinceInFuture(w.Start)
 	case !w.End.IsZero() && !w.Start.Before(w.End):
 		return logWindow{}, errLogsUntilNotAfterSince(w.Start, w.End)

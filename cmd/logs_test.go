@@ -395,4 +395,9 @@ func TestPageLogs_StopsWithoutTimestamps(t *testing.T) {
 	assert.Equal(t, noTimes, res.Entries)
 	assert.True(t, res.More, "a full batch with no times can't be paged")
 	assert.Equal(t, 1, requests)
+
+	res, err = pageLogs(func(time.Time, int) ([]logEntry, error) { return noTimes, nil }, time.Time{}, 100, 4)
+	require.NoError(t, err)
+	assert.Equal(t, noTimes, res.Entries)
+	assert.False(t, res.More, "a short batch with no times was the whole window")
 }

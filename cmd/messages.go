@@ -2401,6 +2401,10 @@ func errLogsUntilNotAfterSince(start, until time.Time) error {
 	return fmt.Errorf("--until %s is not after --since %s. Use an earlier --since, or omit it to read the %s before --until", formatLogTime(until), formatLogTime(start), formatLogWindow(agentLogsDefaultWindow))
 }
 
+func errLogsUntilInFuture(until time.Time) error {
+	return fmt.Errorf("--until %s is in the future, so the %s before it holds no logs yet", formatLogTime(until), formatLogWindow(agentLogsDefaultWindow))
+}
+
 func errLogsSinceInFuture(start time.Time) error {
 	return fmt.Errorf("--since %s is in the future", formatLogTime(start))
 }

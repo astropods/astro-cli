@@ -160,6 +160,7 @@ func TestLogsUntilMessages(t *testing.T) {
 	assert.EqualError(t, errLogsUntilWithTail(), "--until cannot be used with --tail, which streams from now")
 	assert.EqualError(t, errLogsUntilNotAfterSince(until.Add(time.Minute), until), "--until 2026-01-02T15:00:00Z is not after --since 2026-01-02T15:01:00Z. Use an earlier --since, or omit it to read the 15m before --until")
 	assert.EqualError(t, errLogsSinceInFuture(until), "--since 2026-01-02T15:00:00Z is in the future")
+	assert.EqualError(t, errLogsUntilInFuture(until), "--until 2026-01-02T15:00:00Z is in the future, so the 15m before it holds no logs yet")
 	assert.EqualError(t, errLogTimeInvalid("since", "yesterday"), `--since "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 }
 

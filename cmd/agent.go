@@ -689,10 +689,6 @@ func runAgentRestart(cmd *cobra.Command, args []string) error {
 
 func runAgentLogs(cmd *cobra.Command, args []string) error {
 	tail, _ := cmd.Flags().GetBool("tail")
-	limit, _ := cmd.Flags().GetInt("limit")
-	if limit <= 0 || limit > agentLogsMaxLines {
-		return errLogsLimitOutOfRange(limit, agentLogsMaxLines)
-	}
 	sinceSet, untilSet := cmd.Flags().Changed("since"), cmd.Flags().Changed("until")
 	if tail {
 		switch {
@@ -703,6 +699,10 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		case cmd.Flags().Changed("limit"):
 			return errLogsLimitWithTail()
 		}
+	}
+	limit, _ := cmd.Flags().GetInt("limit")
+	if limit <= 0 || limit > agentLogsMaxLines {
+		return errLogsLimitOutOfRange(limit, agentLogsMaxLines)
 	}
 	window, err := resolveLogWindow(cmd.Flags().Lookup("since").Value.(*logTimeFlag), cmd.Flags().Lookup("until").Value.(*logTimeFlag), sinceSet, untilSet, time.Now())
 	if err != nil {

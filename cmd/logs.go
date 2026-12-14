@@ -174,7 +174,7 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 		}
 		if total >= limit || oldest.IsZero() {
 			pages = append(pages, held)
-			res.More = true
+			res.More = full || total >= limit
 			break
 		}
 		if oldest.Equal(latest) {

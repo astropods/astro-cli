@@ -70,6 +70,8 @@ func TestResolveLogWindow(t *testing.T) {
 		{name: "--since must be at least 1s", since: "500ms", wantErr: errLogsSinceTooShort(500 * time.Millisecond)},
 		{name: "--until must not be a negative duration", until: "-1h", wantErr: errLogsUntilNegative(-time.Hour)},
 		{name: "--since in the future", since: "2026-01-02T16:00:00Z", wantErr: errLogsSinceInFuture(at(16))},
+		{name: "--until alone in the future names --until", until: "2027-01-02T15:00:00Z", wantErr: errLogsUntilInFuture(time.Date(2027, 1, 2, 15, 0, 0, 0, time.UTC))},
+		{name: "a future --until with a past --since reads up to now", since: "1h", until: "2027-01-02T15:00:00Z", want: logWindow{Start: at(14), End: time.Date(2027, 1, 2, 15, 0, 0, 0, time.UTC)}},
 		{name: "--until not after --since", since: "2026-01-02T11:00:00Z", until: "2026-01-02T10:00:00Z", wantErr: errLogsUntilNotAfterSince(at(11), at(10))},
 		{name: "a --since duration past --until", since: "1h", until: "2h", wantErr: errLogsUntilNotAfterSince(at(14), at(13))},
 	}
