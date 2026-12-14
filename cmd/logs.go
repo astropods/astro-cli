@@ -116,14 +116,24 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 	// held is the previous batch's oldest lines, which the next batch reads again.
 	var held []logEntry
 	var prevUntil time.Time
+	// prevFull is whether the previous batch was full, so older lines may remain.
+	prevFull := false
+	// partial returns the lines read so far with err, for a failure after the first batch.
+	partial := func(err error) (logPages, error) {
+		if len(pages) == 0 {
+			return logPages{}, err
+		}
+		res.More = true
+		return finishLogPages(res, append(pages, held), limit), err
+	}
 	for requests := 0; ; requests++ {
 		if requests > 0 && !prevUntil.IsZero() && !until.Before(prevUntil) {
-			return res, errLogsPagingStalled(until)
+			return partial(errLogsPagingStalled(until))
 		}
 		prevUntil = until
 		entries, err := fetch(until, n)
 		if err != nil {
-			return res, err
+			return partial(err)
 		}
 		oldest, latest := logTimeSpan(entries)
 		if !until.IsZero() && latest.After(until) {
@@ -132,11 +142,12 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 				pages = append(pages, entries)
 			} else {
 				pages = append(pages, held)
-				res.More = true
+				res.More = prevFull
 			}
 			break
 		}
 		full := len(entries) == n
+		prevFull = full
 		cut := oldest
 		if full {
 			cut = logCut(entries, overlap)
@@ -186,11 +197,17 @@ func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, erro
 		}
 		until = cut.Add(time.Nanosecond)
 	}
+	return finishLogPages(res, pages, limit), nil
+}
+
+// finishLogPages joins pages, which run newest first, into oldest-first Entries trimmed to limit.
+func finishLogPages(res logPages, pages [][]logEntry, limit int) logPages {
+	pages = slices.Clone(pages)
 	slices.Reverse(pages)
 	res.Entries = slices.Concat(pages...)
 	if extra := len(res.Entries) - limit; extra > 0 {
 		res.Entries = res.Entries[extra:]
 		res.More = true
 	}
-	return res, nil
+	return res
 }

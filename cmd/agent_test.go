@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -899,15 +900,19 @@ func TestAgentLogsPaging(t *testing.T) {
 	require.NoError(t, err)
 
 	cases := []struct {
-		name         string
-		stored       []logEntry
-		ignoreUntil  bool
+		name        string
+		stored      []logEntry
+		ignoreUntil bool
+		// failSecond makes the second logs request fail with a 502.
+		failSecond   bool
 		limit        int
 		wantLines    int
 		wantRequests int
 		// wantSecondUntil is the until the second request sends, or zero to skip the check.
 		wantSecondUntil time.Time
 		wantErrOut      func(start time.Time) string
+		// wantErr is the error runAgentLogs returns, or empty for none.
+		wantErr string
 	}{
 		{
 			name: "paging past one batch keeps since and ends just past the cut", stored: lines6000, limit: 5500,
@@ -920,6 +925,17 @@ func TestAgentLogsPaging(t *testing.T) {
 			name: "a fallback that ignores until on the second batch says older lines can't be read", stored: lines6000, ignoreUntil: true, limit: 6000,
 			wantLines: agentLogsBatchLines, wantRequests: 2,
 			wantErrOut: func(time.Time) string { return msgLogsCannotPage(agentLogsBatchLines) + "\n" },
+		},
+		{
+			name: "a failed later batch prints the lines read so far and exits with an error", stored: lines6000, failSecond: true, limit: 6000,
+			wantLines: agentLogsBatchLines, wantRequests: 2,
+			wantErrOut: func(time.Time) string { return "" },
+			wantErr:    errLogsStoppedEarly(agentLogsBatchLines, errors.New("")).Error(),
+		},
+		{
+			name: "a fallback pod with fewer lines than a batch prints no can't-page note", stored: distinct(3000), ignoreUntil: true, limit: 6000,
+			wantLines: 3000, wantRequests: 2,
+			wantErrOut: func(time.Time) string { return "" },
 		},
 		{
 			name: "an instant with more lines than a batch is skipped with a note", stored: burst, limit: 6000,
@@ -936,6 +952,10 @@ func TestAgentLogsPaging(t *testing.T) {
 				case strings.Contains(r.URL.Path, "/logs"):
 					q := r.URL.Query()
 					requests = append(requests, logsRequest{since: q.Get("since"), until: q.Get("until")})
+					if tc.failSecond && len(requests) == 2 {
+						w.WriteHeader(http.StatusBadGateway)
+						return
+					}
 					n, err := strconv.Atoi(q.Get("tailLines"))
 					require.NoError(t, err)
 					var before []logEntry
@@ -972,7 +992,13 @@ func TestAgentLogsPaging(t *testing.T) {
 			t.Cleanup(func() { agentLogsCmd.SetErr(nil) })
 			agentLogsCmd.SetContext(context.Background())
 
-			require.NoError(t, runAgentLogs(agentLogsCmd, nil))
+			err := runAgentLogs(agentLogsCmd, nil)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.True(t, strings.HasPrefix(err.Error(), tc.wantErr), "got %q, want it to start with %q", err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
 			require.Len(t, requests, tc.wantRequests)
 			for _, req := range requests[1:] {
 				assert.Equal(t, requests[0].since, req.since, "every batch reads the same window start")

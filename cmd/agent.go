@@ -805,16 +805,19 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		return decodeLogs(bytes.NewReader(raw))
 	}
 	pages, err := pageLogs(fetch, window.End, limit, agentLogsBatchLines)
+	printLogs(w, pages.Entries)
 	if err != nil {
+		if len(pages.Entries) > 0 {
+			return errLogsStoppedEarly(len(pages.Entries), err)
+		}
 		return err
 	}
-	printLogs(w, pages.Entries)
 
 	errOut := cmd.ErrOrStderr()
 	switch {
 	case pages.UntilIgnored && untilSet:
 		fmt.Fprintln(errOut, msgLogsUntilIgnored()) //nolint:errcheck,gosec
-	case pages.UntilIgnored:
+	case pages.UntilIgnored && pages.More:
 		// Only a second batch sends until, and the Kubernetes fallback can't page.
 		fmt.Fprintln(errOut, msgLogsCannotPage(len(pages.Entries))) //nolint:errcheck,gosec
 	case len(pages.Entries) == 0:

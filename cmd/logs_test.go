@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -332,10 +333,54 @@ func TestPageLogs_FallbackIgnoringUntilStops(t *testing.T) {
 	assert.True(t, res.More)
 	assert.Equal(t, 2, requests)
 
+	whole := logsAt(10, 11, 12)
+	res, err = pageLogs(func(time.Time, int) ([]logEntry, error) { return whole, nil }, time.Time{}, 100, 4)
+	require.NoError(t, err)
+	assert.Equal(t, whole, res.Entries)
+	assert.True(t, res.UntilIgnored, "the confirming request after a short batch meets the fallback")
+	assert.False(t, res.More, "a short first batch was the whole log, so nothing older is missing")
+
 	res, err = pageLogs(ignoresUntil, pageLogsBase, 100, 10)
 	require.NoError(t, err)
 	assert.Equal(t, newest, res.Entries)
 	assert.True(t, res.UntilIgnored, "lines past a user's --until")
+}
+
+func TestPageLogs_FailureKeepsTheLinesAlreadyRead(t *testing.T) {
+	stored := logsAt(seqOffsets(30)...)
+	boom := errors.New("server returned status 502")
+	cases := []struct {
+		name     string
+		failOn   int
+		wantRead []logEntry
+	}{
+		{name: "a later batch's failure returns the earlier batches, overlap included", failOn: 2, wantRead: stored[10:]},
+		{name: "a first batch's failure returns nothing", failOn: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			loki := fakeLoki(stored, rand.New(rand.NewPCG(5, 6)), &requests)
+			fetch := func(until time.Time, n int) ([]logEntry, error) {
+				if requests+1 == tc.failOn {
+					return nil, boom
+				}
+				return loki(until, n)
+			}
+			res, err := pageLogs(fetch, time.Time{}, 100, 20)
+			require.ErrorIs(t, err, boom)
+			assert.ElementsMatch(t, tc.wantRead, res.Entries)
+			assert.Equal(t, tc.wantRead != nil, res.More, "lines read before a failure say more may exist")
+		})
+	}
+}
+
+func seqOffsets(n int) []int {
+	offsets := make([]int, n)
+	for i := range offsets {
+		offsets[i] = i
+	}
+	return offsets
 }
 
 func TestPageLogs_StopsWithoutTimestamps(t *testing.T) {
