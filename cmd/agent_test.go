@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -639,7 +641,7 @@ func TestAgentLogs(t *testing.T) {
 	}
 	logsPayload := `[{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}]`
 	ssePayload := "data: {\"timestamp\":\"2026-01-01T10:00:00Z\",\"level\":\"\",\"message\":\"agent started\"}\n\n"
-	fullPage := make([]string, agentLogsTailLines)
+	fullPage := make([]string, agentLogsDefaultLimit)
 	for i := range fullPage {
 		fullPage[i] = `{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}`
 	}
@@ -650,9 +652,8 @@ func TestAgentLogs(t *testing.T) {
 	sinceStamp := sinceTime.Format(time.RFC3339Nano)
 	afterUntilTime := untilTime.Add(time.Minute)
 	futureTime := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-	fullPageOldest := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	nowLine := fmt.Sprintf(`{"timestamp":%q,"level":"","message":"agent started"}`, time.Now().UTC().Format(time.RFC3339Nano))
-	fallbackPage := make([]string, agentLogsTailLines)
+	fallbackPage := make([]string, agentLogsDefaultLimit)
 	for i := range fallbackPage {
 		fallbackPage[i] = nowLine
 	}
@@ -665,6 +666,7 @@ func TestAgentLogs(t *testing.T) {
 		useID      bool
 		since      string
 		until      string
+		limit      string
 		wantWindow time.Duration
 		wantSince  time.Time
 		// wantCappedLastWindow expects the cap note for a window relative to now, whose start the test reads from the request.
@@ -683,6 +685,7 @@ func TestAgentLogs(t *testing.T) {
 		wantNoOut            bool
 		wantWorkload         string
 		wantContainer        string
+		wantTailLines        string
 	}{
 		{name: "default agent workload, no container", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent", wantContainer: ""},
 		{name: "logs print one line per entry with no header", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantExactOut: "2026-01-01T10:00:00Z INFO agent started\n", wantWorkload: "my-agent-agent"},
@@ -704,9 +707,12 @@ func TestAgentLogs(t *testing.T) {
 		{name: "--until takes a duration ago, as --since does", since: "2h", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: 2 * time.Hour, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--since takes a timestamp and sends it as written, in UTC", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--until alone counts the default window back from it", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: time.Hour + agentLogsDefaultWindow, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
-		{name: "a full page at one instant offers a rerun past that instant", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsTailLines, 0, sinceTime, untilTime, fullPageOldest, fullPageOldest) + "\n", wantWorkload: "my-agent-agent"},
+		{name: "a full page with --until names the window's ends in the cap note", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsDefaultLimit, 0, sinceTime, untilTime) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--until with no logs names the window's ends", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantSince: sinceTime, wantUntil: untilTime, wantNoOut: true, wantErrOut: msgNoLogsFoundBetween(sinceTime, untilTime) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "a line past --until says the cluster ignored it, with no hint", since: "2h", until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fallbackPagePayload, wantWindow: 2 * time.Hour, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsUntilIgnored() + "\n", wantWorkload: "my-agent-agent"},
+		{name: "--limit rejects zero", limit: "0", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitNotPositive(0).Error()},
+		{name: "--limit cannot be combined with --tail", tail: true, limit: "50", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitWithTail().Error()},
+		{name: "--limit asks for that many lines", limit: "50", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantTailLines: "50", wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--until rejects a value that is neither form", until: "yesterday", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilInvalid("yesterday").Error()},
 		{name: "--until rejects a malformed timestamp", until: "2026-13-01T00:00:00Z", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errRFC3339TimeFlag("until", "2026-13-01T00:00:00Z").Error()},
 		{name: "--until rejects a negative duration", until: "-1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilNegative(-time.Hour).Error()},
@@ -724,7 +730,7 @@ func TestAgentLogs(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			lookupCalled := false
-			var capturedWorkload, capturedContainer, capturedSince, capturedUntil string
+			var capturedWorkload, capturedContainer, capturedSince, capturedUntil, capturedTailLines string
 			requests := 0
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
@@ -742,6 +748,7 @@ func TestAgentLogs(t *testing.T) {
 					capturedContainer = r.URL.Query().Get("container")
 					capturedSince = r.URL.Query().Get("since")
 					capturedUntil = r.URL.Query().Get("until")
+					capturedTailLines = r.URL.Query().Get("tailLines")
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(tc.logsStatus)
 					fmt.Fprint(w, tc.logsBody)
@@ -775,6 +782,13 @@ func TestAgentLogs(t *testing.T) {
 				t.Cleanup(func() {
 					agentLogsCmd.Flags().Set("until", "") //nolint:errcheck
 					agentLogsCmd.Flags().Lookup("until").Changed = false
+				})
+			}
+			if tc.limit != "" {
+				require.NoError(t, agentLogsCmd.Flags().Set("limit", tc.limit))
+				t.Cleanup(func() {
+					agentLogsCmd.Flags().Set("limit", strconv.Itoa(agentLogsDefaultLimit)) //nolint:errcheck
+					agentLogsCmd.Flags().Lookup("limit").Changed = false
 				})
 			}
 			if tc.tail {
@@ -819,7 +833,7 @@ func TestAgentLogs(t *testing.T) {
 				if tc.wantCappedLastWindow != 0 {
 					start, err := time.Parse(time.RFC3339, capturedSince)
 					require.NoError(t, err)
-					wantErrOut = msgLogsCapped(agentLogsTailLines, tc.wantCappedLastWindow, start, time.Time{}, fullPageOldest, fullPageOldest) + "\n"
+					wantErrOut = msgLogsCapped(agentLogsDefaultLimit, tc.wantCappedLastWindow, start, time.Time{}) + "\n"
 				}
 				assert.Equal(t, wantErrOut, errBuf.String(), "stderr holds only the empty-result hint or the cap note")
 				if !tc.wantSince.IsZero() {
@@ -847,6 +861,9 @@ func TestAgentLogs(t *testing.T) {
 					require.NoError(t, err)
 					assert.True(t, since.Before(until), "since %s should be before until %s", since, until)
 				}
+				if tc.wantTailLines != "" {
+					assert.Equal(t, tc.wantTailLines, capturedTailLines)
+				}
 				if tc.wantWorkload != "" {
 					assert.Equal(t, tc.wantWorkload, capturedWorkload, "server should receive resolved workload name")
 				}
@@ -857,4 +874,73 @@ func TestAgentLogs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAgentLogsPagesBackPastOneBatch(t *testing.T) {
+	listPayload := map[string]any{
+		"deployments": []any{
+			map[string]any{"id": "dep-abc-123", "name": "my-agent", "display_name": "my-agent", "build_id": "abc12345", "status": "active", "created_at": "2026-01-01T10:00:00Z"},
+		},
+		"count": 1,
+	}
+	detailPayload := map[string]any{
+		"deployment": map[string]any{
+			"id":        "dep-abc-123",
+			"workloads": []any{map[string]any{"name": "my-agent-agent", "component": "agent"}},
+		},
+	}
+	base := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+	line := func(i int) string {
+		return fmt.Sprintf(`{"timestamp":%q,"level":"INFO","message":"line %d"}`, base.Add(time.Duration(i)*time.Millisecond).Format(time.RFC3339Nano), i)
+	}
+	batch := func(from, to int) string {
+		lines := make([]string, 0, to-from)
+		for i := from; i < to; i++ {
+			lines = append(lines, line(i))
+		}
+		return "[" + strings.Join(lines, ",") + "]"
+	}
+	var requests []url.Values
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/logs"):
+			requests = append(requests, r.URL.Query())
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("until") == "" {
+				fmt.Fprint(w, batch(10, 10+maxLogBatch))
+			} else {
+				fmt.Fprint(w, batch(0, 11))
+			}
+		case strings.Contains(r.URL.Path, "/deployments/"):
+			jsonHandler(http.StatusOK, detailPayload)(w, r)
+		default:
+			jsonHandler(http.StatusOK, listPayload)(w, r)
+		}
+	})
+	setupAgentTest(t, handler)
+	setAgentTargetName(t, agentLogsCmd, "my-agent")
+	require.NoError(t, agentLogsCmd.Flags().Set("limit", "6000"))
+	t.Cleanup(func() {
+		agentLogsCmd.Flags().Set("limit", strconv.Itoa(agentLogsDefaultLimit)) //nolint:errcheck
+		agentLogsCmd.Flags().Lookup("limit").Changed = false
+	})
+	buf := &bytes.Buffer{}
+	agentLogsCmd.SetOut(buf)
+	errBuf := &bytes.Buffer{}
+	agentLogsCmd.SetErr(errBuf)
+	t.Cleanup(func() { agentLogsCmd.SetErr(nil) })
+	agentLogsCmd.SetContext(context.Background())
+
+	require.NoError(t, runAgentLogs(agentLogsCmd, nil))
+
+	require.Len(t, requests, 2)
+	assert.Equal(t, strconv.Itoa(maxLogBatch), requests[0].Get("tailLines"))
+	assert.Equal(t, formatLogTime(base.Add(10*time.Millisecond+time.Nanosecond)), requests[1].Get("until"), "the second batch ends 1ns past the first batch's oldest line")
+	assert.Equal(t, requests[0].Get("since"), requests[1].Get("since"), "every batch reads the same window")
+	out := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+	require.Len(t, out, 10+maxLogBatch, "the line at the seam prints once")
+	assert.True(t, strings.HasSuffix(out[0], " line 0"), "oldest first: %s", out[0])
+	assert.True(t, strings.HasSuffix(out[10], " line 10"), "the seam: %s", out[10])
+	assert.True(t, strings.HasSuffix(out[len(out)-1], fmt.Sprintf(" line %d", 9+maxLogBatch)), "newest last: %s", out[len(out)-1])
+	assert.Empty(t, errBuf.String(), "a short batch reads the window to its start, so nothing is capped")
 }

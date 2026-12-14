@@ -23,9 +23,9 @@ import (
 
 const agentLogsDefaultWindow = 15 * time.Minute
 
-// agentLogsTailLines is how many recent lines `ast agent logs` fetches. The
+// agentLogsDefaultLimit is how many recent lines `ast agent logs` shows. The
 // server defaults to 200, which is a few seconds of a debug-level sidecar.
-const agentLogsTailLines = 500
+const agentLogsDefaultLimit = 500
 
 // agentServerURLOverride is set in tests to redirect API calls to a test server.
 var agentServerURLOverride string
@@ -126,11 +126,12 @@ func init() {
 	agentRestartCmd.MarkFlagRequired("component") //nolint:errcheck,gosec
 	agentLogsCmd.Flags().String("workload", "", "Workload to read logs from, optionally with a container suffix (workload[/container]). Workload accepts the full name (e.g. my-agent-knowledge-vectors), an entry-name suffix (e.g. vectors), or a component (agent, messaging, collector). Container picks a specific container in the pod (e.g. agent/messaging); omitting it reads logs from all containers in the workload. Defaults to the agent workload.")
 	since := logSince{window: daysDuration(agentLogsDefaultWindow)}
-	agentLogsCmd.Flags().Var(&since, "since", fmt.Sprintf("How far back to read: a duration ago, such as 2h or 7d, or an RFC3339 timestamp. With --until alone, counts back from --until. Returns at most the newest %d lines in that window", agentLogsTailLines))
+	agentLogsCmd.Flags().Var(&since, "since", "How far back to read: a duration ago, such as 2h or 7d, or an RFC3339 timestamp. With --until alone, counts back from --until. Returns at most the newest --limit lines in that window")
 	// String keeps Go's format so Set can re-parse it; only the displayed default is shortened.
 	agentLogsCmd.Flags().Lookup("since").DefValue = formatLogWindow(agentLogsDefaultWindow)
 	agentLogsCmd.Flags().String("until", "", "Read up to this time instead of now: a duration ago or an RFC3339 timestamp. Loki clusters only.")
-	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since or --until")
+	agentLogsCmd.Flags().Int("limit", agentLogsDefaultLimit, fmt.Sprintf("Most lines to show, the newest in the window. Clusters that do not store logs in Loki return at most the pod's newest %d.", maxLogBatch))
+	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since, --until or --limit")
 }
 
 type agentDeployment struct {
@@ -695,6 +696,15 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 			return errLogsSinceTooShort(window)
 		}
 	}
+	limit, _ := cmd.Flags().GetInt("limit")
+	if cmd.Flags().Changed("limit") {
+		if tail {
+			return errLogsLimitWithTail()
+		}
+		if limit <= 0 {
+			return errLogsLimitNotPositive(limit)
+		}
+	}
 	now := time.Now()
 	var until time.Time
 	var err error
@@ -776,12 +786,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 				if json.Unmarshal([]byte(ev.Data), &e) != nil {
 					return nil
 				}
-				ts, level, msg := e.parts()
-				if ts != "" {
-					fmt.Fprintf(w, "%s %s %s\n", ts, level, msg) //nolint:errcheck,gosec
-				} else {
-					fmt.Fprintf(w, "%s %s\n", level, msg) //nolint:errcheck,gosec
-				}
+				printLogEntry(w, e)
 				return nil
 			})
 			body.Close() //nolint:errcheck,gosec
@@ -796,43 +801,55 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	q := url.Values{}
-	q.Set("workload", workload)
-	q.Set("container", container)
-	q.Set("since", formatLogTime(start))
-	if !until.IsZero() {
-		q.Set("until", formatLogTime(until))
+	fetch := func(end time.Time, n int) ([]logEntry, error) {
+		q := url.Values{}
+		q.Set("workload", workload)
+		q.Set("container", container)
+		q.Set("since", formatLogTime(start))
+		if !end.IsZero() {
+			q.Set("until", formatLogTime(end))
+		}
+		// Page backwards from the end: the server's default direction is forward,
+		// which returns the *oldest* lines in the window. On a chatty container
+		// that hides whatever just happened, which is the reason to run this
+		// command at all.
+		q.Set("direction", "backward")
+		q.Set("tailLines", strconv.Itoa(n))
+		batchURL := fmt.Sprintf("%s/api/v1/deployments/%s/logs?%s", agentBaseURL(), url.PathEscape(dep.ID), q.Encode())
+		var raw json.RawMessage
+		httpStatus, err := apiCall(cmd.Context(), http.MethodGet, batchURL, nil, at.Token, verbose, &raw)
+		if isNotFound(httpStatus, err) {
+			return nil, errAgentDeploymentNotFound(label)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return decodeLogs(bytes.NewReader(raw))
 	}
-	// Page backwards from now: the server's default direction is forward, which
-	// returns the *oldest* lines in the window. On a chatty container that hides
-	// whatever just happened, which is the reason to run this command at all.
-	q.Set("direction", "backward")
-	q.Set("tailLines", strconv.Itoa(agentLogsTailLines))
-	batchURL := fmt.Sprintf("%s/api/v1/deployments/%s/logs?%s", agentBaseURL(), url.PathEscape(dep.ID), q.Encode())
-
-	var raw json.RawMessage
-	httpStatus, err := apiCall(cmd.Context(), http.MethodGet, batchURL, nil, at.Token, verbose, &raw)
-	if isNotFound(httpStatus, err) {
-		return errAgentDeploymentNotFound(label)
-	}
+	pages, err := readLogPages(fetch, until, limit, maxLogBatch)
 	if err != nil {
 		return err
 	}
-
-	page, err := printLogs(w, bytes.NewReader(raw))
-	if err != nil {
-		return err
+	for _, e := range pages.Entries {
+		printLogEntry(w, e)
 	}
+	stderr := cmd.ErrOrStderr()
 	switch {
-	case !until.IsZero() && page.Latest.After(until):
-		// A line past until comes from the Kubernetes fallback, which ignores until.
-		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsUntilIgnored()) //nolint:errcheck,gosec
-	case page.Count == 0 && lastWindow != 0:
-		fmt.Fprintln(cmd.ErrOrStderr(), msgNoLogsFound(lastWindow)) //nolint:errcheck,gosec
-	case page.Count == 0:
-		fmt.Fprintln(cmd.ErrOrStderr(), msgNoLogsFoundBetween(start, until)) //nolint:errcheck,gosec
-	case page.Count >= agentLogsTailLines:
-		fmt.Fprintln(cmd.ErrOrStderr(), msgLogsCapped(agentLogsTailLines, lastWindow, start, until, page.Oldest, page.Latest)) //nolint:errcheck,gosec
+	case pages.Unpaged && !until.IsZero():
+		fmt.Fprintln(stderr, msgLogsUntilIgnored()) //nolint:errcheck,gosec
+	case pages.Unpaged:
+		fmt.Fprintln(stderr, msgLogsNotPaged(len(pages.Entries))) //nolint:errcheck,gosec
+	case len(pages.Entries) == 0 && lastWindow != 0:
+		fmt.Fprintln(stderr, msgNoLogsFound(lastWindow)) //nolint:errcheck,gosec
+	case len(pages.Entries) == 0:
+		fmt.Fprintln(stderr, msgNoLogsFoundBetween(start, until)) //nolint:errcheck,gosec
+	default:
+		if !pages.Skipped.IsZero() {
+			fmt.Fprintln(stderr, msgLogsInstantSkipped(pages.Skipped)) //nolint:errcheck,gosec
+		}
+		if pages.Capped {
+			fmt.Fprintln(stderr, msgLogsCapped(len(pages.Entries), lastWindow, start, until)) //nolint:errcheck,gosec
+		}
 	}
 	return nil
 }
