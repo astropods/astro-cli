@@ -96,16 +96,16 @@ func TestMsgNoLogsFound(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, msgNoLogsFound(tc.window))
+			assert.Equal(t, tc.want, msgNoLogsFound(logWindow{Last: tc.window}))
 		})
 	}
 }
 
-func TestMsgNoLogsFoundBetween(t *testing.T) {
+func TestMsgNoLogsFound_FixedEnds(t *testing.T) {
 	start := time.Date(2026, 1, 2, 12, 4, 5, 0, time.UTC)
 	until := time.Date(2026, 1, 2, 15, 4, 5, 500_000_000, time.FixedZone("", 3600))
-	assert.Equal(t, "No logs found from 2026-01-02T12:04:05Z to 2026-01-02T14:04:05.5Z. Widen the window with --since.", msgNoLogsFoundBetween(start, until))
-	assert.Equal(t, "No logs found from 2026-01-02T12:04:05Z to now. Widen the window with --since.", msgNoLogsFoundBetween(start, time.Time{}))
+	assert.Equal(t, "No logs found from 2026-01-02T12:04:05Z to 2026-01-02T14:04:05.5Z. Widen the window with --since.", msgNoLogsFound(logWindow{Start: start, End: until}))
+	assert.Equal(t, "No logs found from 2026-01-02T12:04:05Z to now. Widen the window with --since.", msgNoLogsFound(logWindow{Start: start}))
 }
 
 func TestMsgContainerRestartWarning(t *testing.T) {
@@ -129,7 +129,7 @@ func TestMsgLogsCapped(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, msgLogsCapped(500, tc.lastWindow, start, tc.until))
+			assert.Equal(t, tc.want, msgLogsCapped(500, logWindow{Start: start, End: tc.until, Last: tc.lastWindow}))
 		})
 	}
 }
@@ -145,12 +145,12 @@ func TestLogsPagingMessages(t *testing.T) {
 func TestLogsUntilMessages(t *testing.T) {
 	until := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
 	assert.Equal(t, "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines.", msgLogsUntilIgnored())
-	assert.EqualError(t, errLogsUntilInvalid("yesterday"), `--until "yesterday" is neither a duration such as 1h or 2d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
+	assert.EqualError(t, errLogTimeInvalid("until", "yesterday"), `--until "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 	assert.EqualError(t, errLogsUntilNegative(-time.Hour), "--until must not be a negative duration, got -1h")
 	assert.EqualError(t, errLogsUntilWithTail(), "--until cannot be used with --tail, which streams from now")
 	assert.EqualError(t, errLogsUntilNotAfterSince(until.Add(time.Minute), until), "--until 2026-01-02T15:00:00Z is not after --since 2026-01-02T15:01:00Z. Use an earlier --since, or omit it to read the 15m before --until")
 	assert.EqualError(t, errLogsSinceInFuture(until), "--since 2026-01-02T15:00:00Z is in the future")
-	assert.EqualError(t, errLogsSinceInvalid("yesterday"), `--since "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
+	assert.EqualError(t, errLogTimeInvalid("since", "yesterday"), `--since "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 }
 
 func TestErrLogsSinceTooShort(t *testing.T) {

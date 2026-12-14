@@ -132,12 +132,12 @@ func init() {
 	agentRestartCmd.Flags().String("component", "", "Component to restart (agent)")
 	agentRestartCmd.MarkFlagRequired("component") //nolint:errcheck,gosec
 	agentLogsCmd.Flags().String("workload", "", "Workload to read logs from, optionally with a container suffix (workload[/container]). Workload accepts the full name (e.g. my-agent-knowledge-vectors), an entry-name suffix (e.g. vectors), or a component (agent, messaging, collector). Container picks a specific container in the pod (e.g. agent/messaging); omitting it reads logs from all containers in the workload. Defaults to the agent workload.")
-	since := logSince{window: daysDuration(agentLogsDefaultWindow)}
+	since := logTimeFlag{name: "since", ago: daysDuration(agentLogsDefaultWindow)}
 	agentLogsCmd.Flags().Var(&since, "since", "How far back to read: a duration ago, such as 2h or 7d, or an RFC3339 timestamp. With --until alone, counts back from --until. Returns at most the newest --limit lines in that window")
 	// String keeps Go's format so Set can re-parse it; only the displayed default is shortened.
 	agentLogsCmd.Flags().Lookup("since").DefValue = formatLogWindow(agentLogsDefaultWindow)
 	agentLogsCmd.Flags().Int("limit", agentLogsDefaultLines, fmt.Sprintf("How many of the newest lines to print, up to %d", agentLogsMaxLines))
-	agentLogsCmd.Flags().String("until", "", "Read up to this time instead of now: a duration ago or an RFC3339 timestamp. Loki clusters only.")
+	agentLogsCmd.Flags().Var(&logTimeFlag{name: "until"}, "until", "Read up to this time instead of now: a duration ago or an RFC3339 timestamp. Loki clusters only.")
 	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since, --until, or --limit")
 }
 
@@ -693,52 +693,20 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 	if limit <= 0 || limit > agentLogsMaxLines {
 		return errLogsLimitOutOfRange(limit, agentLogsMaxLines)
 	}
-	since := *cmd.Flags().Lookup("since").Value.(*logSince)
-	sinceSet := cmd.Flags().Changed("since")
-	if tail && sinceSet {
-		return errLogsSinceWithTail()
-	}
-	if tail && cmd.Flags().Changed("limit") {
-		return errLogsLimitWithTail()
-	}
-	window := time.Duration(since.window)
-	if since.at.IsZero() {
-		if window <= 0 {
-			return errLogsSinceNotPositive(window)
-		}
-		if window < time.Second {
-			return errLogsSinceTooShort(window)
-		}
-	}
-	now := time.Now()
-	var until time.Time
-	var err error
-	if untilValue, _ := cmd.Flags().GetString("until"); cmd.Flags().Changed("until") {
-		if tail {
+	sinceSet, untilSet := cmd.Flags().Changed("since"), cmd.Flags().Changed("until")
+	if tail {
+		switch {
+		case sinceSet:
+			return errLogsSinceWithTail()
+		case untilSet:
 			return errLogsUntilWithTail()
+		case cmd.Flags().Changed("limit"):
+			return errLogsLimitWithTail()
 		}
-		if until, err = parseLogsUntil(untilValue, now); err != nil {
-			return err
-		}
 	}
-	start := since.at
-	switch {
-	case !start.IsZero():
-	case !until.IsZero() && !sinceSet:
-		start = until.Add(-window)
-	default:
-		start = now.Add(-window)
-	}
-	switch {
-	case until.IsZero() && !start.Before(now):
-		return errLogsSinceInFuture(start)
-	case !until.IsZero() && !start.Before(until):
-		return errLogsUntilNotAfterSince(start, until)
-	}
-	// lastWindow is the window the messages name as "the last ...", or zero when the window has fixed ends.
-	var lastWindow time.Duration
-	if since.at.IsZero() && until.IsZero() {
-		lastWindow = window
+	window, err := resolveLogWindow(cmd.Flags().Lookup("since").Value.(*logTimeFlag), cmd.Flags().Lookup("until").Value.(*logTimeFlag), sinceSet, untilSet, time.Now())
+	if err != nil {
+		return err
 	}
 
 	at, verbose, err := cmdAuth(cmd)
@@ -815,7 +783,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		q := url.Values{}
 		q.Set("workload", workload)
 		q.Set("container", container)
-		q.Set("since", formatLogTime(start))
+		q.Set("since", formatLogTime(window.Start))
 		if !until.IsZero() {
 			q.Set("until", formatLogTime(until))
 		}
@@ -836,7 +804,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		}
 		return decodeLogs(bytes.NewReader(raw))
 	}
-	pages, err := pageLogs(fetch, until, limit, agentLogsBatchLines)
+	pages, err := pageLogs(fetch, window.End, limit, agentLogsBatchLines)
 	if err != nil {
 		return err
 	}
@@ -844,17 +812,15 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 
 	errOut := cmd.ErrOrStderr()
 	switch {
-	case pages.UntilIgnored && cmd.Flags().Changed("until"):
+	case pages.UntilIgnored && untilSet:
 		fmt.Fprintln(errOut, msgLogsUntilIgnored()) //nolint:errcheck,gosec
 	case pages.UntilIgnored:
 		// Only a second batch sends until, and the Kubernetes fallback can't page.
 		fmt.Fprintln(errOut, msgLogsCannotPage(len(pages.Entries))) //nolint:errcheck,gosec
-	case len(pages.Entries) == 0 && lastWindow != 0:
-		fmt.Fprintln(errOut, msgNoLogsFound(lastWindow)) //nolint:errcheck,gosec
 	case len(pages.Entries) == 0:
-		fmt.Fprintln(errOut, msgNoLogsFoundBetween(start, until)) //nolint:errcheck,gosec
+		fmt.Fprintln(errOut, msgNoLogsFound(window)) //nolint:errcheck,gosec
 	case pages.More:
-		fmt.Fprintln(errOut, msgLogsCapped(len(pages.Entries), lastWindow, start, until)) //nolint:errcheck,gosec
+		fmt.Fprintln(errOut, msgLogsCapped(len(pages.Entries), window)) //nolint:errcheck,gosec
 	}
 	if !pages.Skipped.IsZero() {
 		fmt.Fprintln(errOut, msgLogsInstantSkipped(agentLogsBatchLines, pages.Skipped)) //nolint:errcheck,gosec

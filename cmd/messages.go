@@ -2293,7 +2293,12 @@ func msgPushSuccess(name, build, visibility, url, deployCommand string) string {
 	return b.String()
 }
 
-func msgNoLogsFound(window time.Duration) string {
+// msgNoLogsFound names the window as "the last" w.Last when it has one, else by its ends.
+func msgNoLogsFound(w logWindow) string {
+	if w.Last == 0 {
+		return fmt.Sprintf("No logs found from %s to %s. Widen the window with --since.", formatLogTime(w.Start), formatLogEnd(w.End))
+	}
+	window := w.Last
 	if window >= 24*time.Hour {
 		return fmt.Sprintf("No logs found in the last %s.", formatLogWindow(window))
 	}
@@ -2335,16 +2340,12 @@ func formatLogEnd(until time.Time) string {
 	return formatLogTime(until)
 }
 
-func msgNoLogsFoundBetween(start, until time.Time) string {
-	return fmt.Sprintf("No logs found from %s to %s. Widen the window with --since.", formatLogTime(start), formatLogEnd(until))
-}
-
-// msgLogsCapped names the window as "the last <lastWindow>" when lastWindow is set, else by its ends.
-func msgLogsCapped(lines int, lastWindow time.Duration, start, until time.Time) string {
-	if lastWindow != 0 {
-		return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing. Raise --limit to read more.", lines, formatLogWindow(lastWindow))
+// msgLogsCapped names the window as "the last" w.Last when it has one, else by its ends.
+func msgLogsCapped(lines int, w logWindow) string {
+	if w.Last != 0 {
+		return fmt.Sprintf("Showed the newest %d lines, so older lines in the last %s may be missing. Raise --limit to read more.", lines, formatLogWindow(w.Last))
 	}
-	return fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s may be missing. Raise --limit to read more.", lines, formatLogEnd(until), formatLogTime(start))
+	return fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s may be missing. Raise --limit to read more.", lines, formatLogEnd(w.End), formatLogTime(w.Start))
 }
 
 func msgLogsCannotPage(lines int) string {
@@ -2371,8 +2372,8 @@ func msgLogsUntilIgnored() string {
 	return "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines."
 }
 
-func errLogsUntilInvalid(value string) error {
-	return fmt.Errorf("--until %q is neither a duration such as 1h or 2d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", value)
+func errLogTimeInvalid(flag, value string) error {
+	return fmt.Errorf("--%s %q is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", flag, value)
 }
 
 func errLogsUntilNegative(ago time.Duration) error {
@@ -2389,10 +2390,6 @@ func errLogsUntilNotAfterSince(start, until time.Time) error {
 
 func errLogsSinceInFuture(start time.Time) error {
 	return fmt.Errorf("--since %s is in the future", formatLogTime(start))
-}
-
-func errLogsSinceInvalid(value string) error {
-	return fmt.Errorf("--since %q is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z", value)
 }
 
 func errInvalidDuration(value string) error {
