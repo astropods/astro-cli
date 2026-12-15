@@ -74,7 +74,7 @@ func explainError(err error) *cliError {
 		}
 		if apiErr.isFirewallBlock() {
 			// Not a permission refusal: the request never reached the server.
-			return newCLIError(msgFirewallBlockedHeadline(), msgFixFirewallBlock(apiErr.RayID), nil)
+			return newCLIError(msgFirewallBlockedHeadline(), msgFixFirewallBlock(apiErr.FirewallID), nil)
 		}
 		return explainAPIError(err, apiErr)
 	}

@@ -111,7 +111,7 @@ func checkBlueprintPushPermission(ctx context.Context, serverURL string, at Acco
 
 // checkRegistrationPayload sends the register body as a dry run. The server
 // answers a dry run before reading the body, so this checks nothing the
-// permission check didn't. What it adds is the trip through Cloudflare: the
+// permission check didn't. What it adds is the trip through the firewall: the
 // commit message and AGENT.md are free text its firewall can take for an
 // attack, and finding that out before the build saves building and pushing
 // images a register call would then refuse.
@@ -121,7 +121,7 @@ func checkRegistrationPayload(ctx context.Context, serverURL, account, token, ag
 	_, err := apiCallWithHeaders(ctx, http.MethodPost, reqURL, payload, token, headers, verbose, nil)
 	var apiErr *apiError
 	if errors.As(err, &apiErr) && apiErr.isFirewallBlock() {
-		return errRegistrationBlockedByFirewall(apiErr.RayID)
+		return errRegistrationBlockedByFirewall(apiErr.FirewallID)
 	}
 	return err
 }
@@ -625,7 +625,7 @@ func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, r
 
 		apiErr := newAPIError(resp.StatusCode, body)
 		if apiErr.isFirewallBlock() {
-			return errRegistrationBlockedByFirewall(apiErr.RayID)
+			return errRegistrationBlockedByFirewall(apiErr.FirewallID)
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
 			return errRegistrationUnauthorized(apiErr.summary())

@@ -512,34 +512,34 @@ func errServerStatus(status int, summary string) error {
 	return fmt.Errorf("server returned status %d: %s", status, summary)
 }
 
-// msgCloudflareRefusal names a response Cloudflare sent in the server's place.
-// Its page is HTML meant for a browser, so only the Ray ID is kept.
-func msgCloudflareRefusal(status int, rayID string) string {
+// msgFirewallRefusal names a response the firewall sent in the server's place.
+// Its page is HTML meant for a browser, so only the firewall ID is kept.
+func msgFirewallRefusal(status int, firewallID string) string {
 	if status == http.StatusForbidden {
-		return fmt.Sprintf("Astropods' firewall blocked the request (Cloudflare Ray ID %s)", rayID)
+		return fmt.Sprintf("Astropods' firewall blocked the request (firewall ID %s)", firewallID)
 	}
-	return fmt.Sprintf("Cloudflare answered with status %d instead of Astropods (Ray ID %s)", status, rayID)
+	return fmt.Sprintf("The firewall in front of Astropods answered with status %d (firewall ID %s)", status, firewallID)
 }
 
 func msgFirewallBlockedHeadline() string {
 	return "Astropods' firewall blocked the request"
 }
 
-func msgFixFirewallBlock(rayID string) string {
-	return fmt.Sprintf("Something in the request looked like an attack to it. If this keeps happening, send Cloudflare Ray ID %s to Astropods support.", rayID)
+func msgFixFirewallBlock(firewallID string) string {
+	return fmt.Sprintf("Something in the request looked like an attack to it. If this keeps happening, send firewall ID %s to Astropods support.", firewallID)
 }
 
-// errRegistrationBlockedByFirewall explains a register call Cloudflare
+// errRegistrationBlockedByFirewall explains a register call the firewall
 // stopped. The free text in it is AGENT.md and the commit message, and only
 // the commit message changes from one push to the next.
-func errRegistrationBlockedByFirewall(rayID string) error {
-	return newCLIError(msgFirewallBlockedHeadline(), msgFixRegistrationFirewallBlock(rayID), nil)
+func errRegistrationBlockedByFirewall(firewallID string) error {
+	return newCLIError(msgFirewallBlockedHeadline(), msgFixRegistrationFirewallBlock(firewallID), nil)
 }
 
-func msgFixRegistrationFirewallBlock(rayID string) string {
+func msgFixRegistrationFirewallBlock(firewallID string) string {
 	return fmt.Sprintf("Something in it looked like an attack, most often the Git commit title sent with the build. "+
-		"Retry with '%s push -m \"<short message>\"'. If it's still blocked, send Cloudflare Ray ID %s to Astropods support.",
-		buildinfo.BinaryName, rayID)
+		"Retry with '%s push -m \"<short message>\"'. If it's still blocked, send firewall ID %s to Astropods support.",
+		buildinfo.BinaryName, firewallID)
 }
 
 func errRegistrationUnauthorized(summary string) error {

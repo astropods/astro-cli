@@ -68,10 +68,10 @@ point. The server accepts nonempty SHA values only when they are 40- or
 Before the build, `ast push` sends the same request body to
 `register?dryrun=true`. The server answers a dry run before reading the body,
 so this adds no server check. It exists for the firewall in front of the
-server: Cloudflare can block a request whose free text (the commit subject,
+server: the firewall (Cloudflare) can block a request whose free text (the commit subject,
 AGENT.md) looks like an attack, and the dry run surfaces that before images
 are built and pushed. A blocked request is reported as a firewall block with
-its Cloudflare Ray ID and a suggestion to retry with `--message`, not as a
+its firewall ID and a suggestion to retry with `--message`, not as a
 permission refusal.
 
 Git provenance is registration metadata only. `ast build` does not collect it,
@@ -81,7 +81,7 @@ and commit messages are not written to OCI image labels.
 
 - **Send the subject, not the whole message:** the Builds UI shows only the
   title, so the body bought nothing on the server. It did put free text in the
-  register call (commands, paths, cron expressions) that Cloudflare's firewall
+  register call (commands, paths, cron expressions) that the firewall
   can block. Git joins a first paragraph that wraps over several lines into one
   subject line.
 - **Block known-dirty normal pushes:** the images are about to be built from

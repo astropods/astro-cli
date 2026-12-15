@@ -16,37 +16,37 @@ import (
 	gitmetadata "github.com/astropods/astro-cli/internal/git"
 )
 
-// cloudflareBlockPage is the page Cloudflare's firewall sent for a real
+// firewallBlockPage is the page the firewall (Cloudflare) sent for a real
 // `ast push` register call, with the client's IP address replaced.
 //
-//go:embed testdata/cloudflare_block.html
-var cloudflareBlockPage string
+//go:embed testdata/firewall_block.html
+var firewallBlockPage string
 
-const cloudflareBlockRayID = "a6a6879f1e5141ef"
+const firewallBlockID = "a6a6879f1e5141ef"
 
-func TestNewAPIErrorRecognizesCloudflarePages(t *testing.T) {
+func TestNewAPIErrorRecognizesFirewallPages(t *testing.T) {
 	tests := []struct {
-		name         string
-		status       int
-		body         string
-		wantRayID    string
-		wantFirewall bool
-		wantErr      string
+		name           string
+		status         int
+		body           string
+		wantFirewallID string
+		wantFirewall   bool
+		wantErr        string
 	}{
 		{
-			name:         "firewall block",
-			status:       http.StatusForbidden,
-			body:         cloudflareBlockPage,
-			wantRayID:    cloudflareBlockRayID,
-			wantFirewall: true,
-			wantErr:      msgCloudflareRefusal(http.StatusForbidden, cloudflareBlockRayID),
+			name:           "firewall block",
+			status:         http.StatusForbidden,
+			body:           firewallBlockPage,
+			wantFirewallID: firewallBlockID,
+			wantFirewall:   true,
+			wantErr:        msgFirewallRefusal(http.StatusForbidden, firewallBlockID),
 		},
 		{
-			name:      "Cloudflare error page with another status is not a firewall block",
-			status:    http.StatusBadGateway,
-			body:      cloudflareBlockPage,
-			wantRayID: cloudflareBlockRayID,
-			wantErr:   msgCloudflareRefusal(http.StatusBadGateway, cloudflareBlockRayID),
+			name:           "firewall page with another status is not a block",
+			status:         http.StatusBadGateway,
+			body:           firewallBlockPage,
+			wantFirewallID: firewallBlockID,
+			wantErr:        msgFirewallRefusal(http.StatusBadGateway, firewallBlockID),
 		},
 		{
 			name:    "the server's own 403 is not a firewall block",
@@ -55,7 +55,7 @@ func TestNewAPIErrorRecognizesCloudflarePages(t *testing.T) {
 			wantErr: "Your access does not grant blueprint:edit.",
 		},
 		{
-			name:    "HTML without a Ray ID is shown as text",
+			name:    "HTML without a firewall ID is shown as text",
 			status:  http.StatusForbidden,
 			body:    "<html><body>Forbidden</body></html>",
 			wantErr: "server returned status 403: <html><body>Forbidden</body></html>",
@@ -65,26 +65,26 @@ func TestNewAPIErrorRecognizesCloudflarePages(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newAPIError(tt.status, []byte(tt.body))
 
-			assert.Equal(t, tt.wantRayID, e.RayID)
+			assert.Equal(t, tt.wantFirewallID, e.FirewallID)
 			assert.Equal(t, tt.wantFirewall, e.isFirewallBlock())
 			assert.Equal(t, tt.wantErr, e.Error())
-			assert.NotContains(t, e.Error(), "<!DOCTYPE", "a Cloudflare page must never reach the user")
+			assert.NotContains(t, e.Error(), "<!DOCTYPE", "the firewall page must never reach the user")
 		})
 	}
 }
 
 func TestExplainErrorDoesNotCallAFirewallBlockAPermissionRefusal(t *testing.T) {
-	err := errBlueprintPushPermissionCheck("acme", "daily-driver", newAPIError(http.StatusForbidden, []byte(cloudflareBlockPage)))
+	err := errBlueprintPushPermissionCheck("acme", "daily-driver", newAPIError(http.StatusForbidden, []byte(firewallBlockPage)))
 
 	explained := explainError(err)
 
 	assert.Equal(t, msgFirewallBlockedHeadline(), explained.headline)
-	assert.Equal(t, msgFixFirewallBlock(cloudflareBlockRayID), explained.fix)
+	assert.Equal(t, msgFixFirewallBlock(firewallBlockID), explained.fix)
 	assert.NotEqual(t, msgRequestFailedHeadline(http.StatusForbidden), explained.headline)
 }
 
 func TestRegisterAgentWithServer_FirewallBlockIsOneActionableLine(t *testing.T) {
-	refusingServer(t, http.StatusForbidden, cloudflareBlockPage)
+	refusingServer(t, http.StatusForbidden, firewallBlockPage)
 	var progress bytes.Buffer
 	t.Cleanup(redirectProgress(&progress))
 
@@ -92,12 +92,12 @@ func TestRegisterAgentWithServer_FirewallBlockIsOneActionableLine(t *testing.T) 
 		"registry.example.com/acme", "spec: blueprint/v1", "", nil, "private", false, true, "acme",
 		gitmetadata.Metadata{CommitMessage: "deploy: cron */10 runs `python -m app.jobs <name>`"})
 
-	require.EqualError(t, err, errRegistrationBlockedByFirewall(cloudflareBlockRayID).Error())
+	require.EqualError(t, err, errRegistrationBlockedByFirewall(firewallBlockID).Error())
 	assert.NotContains(t, err.Error(), "<html", "the page must not reach the user")
 	assert.NotContains(t, progress.String(), "<!DOCTYPE", "the page must only print with --verbose")
 }
 
-// firewallServer stands in for Cloudflare in front of the server: it blocks
+// firewallServer stands in for the firewall in front of the server: it blocks
 // any register call whose body carries blocked, dry run or not, and records
 // what reached it.
 type firewallServer struct {
@@ -122,7 +122,7 @@ func newFirewallServer(t *testing.T, blocked string) *firewallServer {
 		if message, _ := body["commit_message"].(string); blocked != "" && strings.Contains(message, blocked) {
 			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(cloudflareBlockPage))
+			_, _ = w.Write([]byte(firewallBlockPage))
 			return
 		}
 		if r.URL.Query().Get("dryrun") == "true" {
@@ -158,7 +158,7 @@ func TestRunBlueprintPushChecksTheRegistrationBodyBeforeTheBuild(t *testing.T) {
 		{
 			name:    "a message the firewall blocks stops at the dry run",
 			message: "cron */10 runs `python -m app.jobs <name>`",
-			wantErr: errRegistrationBlockedByFirewall(cloudflareBlockRayID).Error(),
+			wantErr: errRegistrationBlockedByFirewall(firewallBlockID).Error(),
 		},
 	}
 	for _, tt := range tests {
