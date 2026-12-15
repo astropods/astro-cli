@@ -67,10 +67,13 @@ type pagedServer struct {
 	stored []logEntry
 	// kubernetes answers as the fallback: one reply, truncated when older lines remain.
 	kubernetes bool
-	// skippedAt is set on the first reply.
-	skippedAt string
+	// skippedAt is set on the first reply, or on every reply with skippedEvery.
+	skippedAt    string
+	skippedEvery bool
 	// stuck makes every reply hand back the same cursor.
 	stuck bool
+	// cycle makes the replies' cursors alternate between two values, each reading the newest lines.
+	cycle bool
 	// failOn makes that request, counting from 1, fail.
 	failOn int
 	asked  []int
@@ -86,7 +89,7 @@ func (s *pagedServer) fetch(cursor string, n int) (logsReply, error) {
 	end := len(s.stored)
 	if cursor == "stuck" {
 		end -= n
-	} else if cursor != "" {
+	} else if cursor != "" && !s.cycle {
 		var err error
 		if end, err = strconv.Atoi(cursor); err != nil {
 			return logsReply{}, err
@@ -94,7 +97,7 @@ func (s *pagedServer) fetch(cursor string, n int) (logsReply, error) {
 	}
 	start := max(0, end-n)
 	reply := logsReply{Entries: s.stored[start:end], Source: "loki"}
-	if len(s.asked) == 1 && s.skippedAt != "" {
+	if (len(s.asked) == 1 || s.skippedEvery) && s.skippedAt != "" {
 		reply.SkippedAt = []string{s.skippedAt}
 	}
 	switch {
@@ -104,6 +107,12 @@ func (s *pagedServer) fetch(cursor string, n int) (logsReply, error) {
 		reply.HasMore, reply.NextCursor = true, strconv.Itoa(start)
 		if s.stuck {
 			reply.NextCursor = "stuck"
+		}
+		if s.cycle {
+			reply.NextCursor = "cycle-a"
+			if cursor == "cycle-a" {
+				reply.NextCursor = "cycle-b"
+			}
 		}
 	}
 	return reply, nil
@@ -140,6 +149,8 @@ func TestReadLogs(t *testing.T) {
 		{name: "a truncated fallback at the limit is capped", server: pagedServer{stored: stored, kubernetes: true}, limit: 5, page: 10, wantEntries: stored[20:], wantOutcome: logsCapped, wantAsked: []int{5}, wantK8s: true},
 		{name: "a truncated fallback that fills a page at the limit can't page", server: pagedServer{stored: stored, kubernetes: true}, limit: 5, page: 5, wantEntries: stored[20:], wantOutcome: logsSourceCannotPage, wantAsked: []int{5}, wantK8s: true},
 		{name: "a cursor that doesn't move stops paging with an error", server: pagedServer{stored: stored, stuck: true}, limit: 100, page: 10, wantEntries: stored[5:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErrStall: true},
+		{name: "cursors that loop stop paging with an error", server: pagedServer{stored: stored, cycle: true}, limit: 100, page: 10, wantEntries: slices.Concat(stored[15:], stored[15:], stored[15:]), wantOutcome: logsCapped, wantAsked: []int{10, 10, 10}, wantErrStall: true},
+		{name: "an instant reported on several pages is named once", server: pagedServer{stored: stored, skippedAt: "t00010", skippedEvery: true}, limit: 100, page: 10, wantEntries: stored, wantAsked: []int{10, 10, 10}, wantSkipped: []string{"t00010"}},
 		{name: "a failure after the first page keeps the lines read", server: pagedServer{stored: stored, failOn: 2}, limit: 100, page: 10, wantEntries: stored[15:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErr: errPagedServer},
 		{name: "a failure on the first page reads nothing", server: pagedServer{stored: stored, failOn: 1}, limit: 100, page: 10, wantOutcome: logsCapped, wantAsked: []int{10}, wantErr: errPagedServer},
 	}

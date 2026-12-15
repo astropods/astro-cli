@@ -115,8 +115,11 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 		return res, err
 	}
 	empty := 0
+	// sent is every cursor already sent, so a server whose cursors loop is caught, not only one that repeats.
+	sent := map[string]bool{}
 	for {
 		n := min(limit-total, page)
+		sent[cursor] = true
 		reply, err := fetch(cursor, n)
 		if err != nil {
 			return finish(logsCapped, err)
@@ -128,7 +131,11 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 		pages = append(pages, entries)
 		total += len(entries)
 		res.Kubernetes = reply.Source == logsSourceKubernetes
-		res.Skipped = append(res.Skipped, reply.SkippedAt...)
+		for _, at := range reply.SkippedAt {
+			if !slices.Contains(res.Skipped, at) {
+				res.Skipped = append(res.Skipped, at)
+			}
+		}
 		full := len(reply.Entries) >= n
 		empty++
 		if len(reply.Entries) > 0 {
@@ -147,7 +154,7 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 			return finish(logsWhole, nil)
 		case total >= limit:
 			return finish(logsCapped, nil)
-		case reply.NextCursor == "" || reply.NextCursor == cursor:
+		case reply.NextCursor == "" || sent[reply.NextCursor]:
 			return finish(logsCapped, errLogsPagingStalled())
 		case empty >= maxEmptyPages:
 			return finish(logsCapped, errLogsNoProgress(empty))
