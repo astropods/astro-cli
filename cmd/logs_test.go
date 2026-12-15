@@ -61,24 +61,17 @@ func TestDecodeLogsReply(t *testing.T) {
 	}
 }
 
-// pagedServer answers like astro-server with paged=true: the newest n stored
-// lines before the cursor, which is the index the previous page started at.
 type pagedServer struct {
-	stored []logEntry
-	// kubernetes answers as the fallback: one reply, truncated when older lines remain.
-	kubernetes bool
-	// skippedAt is set on the first reply, or on every reply with skippedEvery.
+	stored       []logEntry
+	kubernetes   bool
 	skippedAt    string
 	skippedEvery bool
-	// stuck makes every reply hand back the same cursor.
-	stuck bool
-	// cycle makes the replies' cursors alternate between two values, each reading the newest lines.
-	cycle bool
-	// failOn makes that request, counting from 1, fail.
-	failOn int
-	// legacyOn makes that request, counting from 1, answer as a server that predates paging.
+	stuck        bool
+	cycle        bool
+	// failOn and legacyOn count requests from 1.
+	failOn   int
 	legacyOn int
-	asked  []int
+	asked    []int
 }
 
 var errPagedServer = errors.New("server returned status 502")

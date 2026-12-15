@@ -17,11 +17,9 @@ type mcpPolicy struct {
 	args         string
 	timeout      time.Duration
 	excludeFlags []string
-	// intCaps caps integer flags below what the CLI allows, with the usage that states the cap.
-	intCaps map[string]mcpIntCap
+	intCaps      map[string]mcpIntCap
 }
 
-// mcpIntCap is an integer flag's most through MCP, and its usage there.
 type mcpIntCap struct {
 	max   int
 	usage string

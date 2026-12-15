@@ -646,7 +646,6 @@ func TestAgentLogs(t *testing.T) {
 	}
 	logsPayload := `[{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}]`
 	ssePayload := "data: {\"timestamp\":\"2026-01-01T10:00:00Z\",\"level\":\"\",\"message\":\"agent started\"}\n\n"
-	// fullPage holds more lines than the default limit.
 	fullPage := make([]string, 2*agentLogsDefaultLines)
 	for i := range fullPage {
 		fullPage[i] = `{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}`
@@ -683,11 +682,9 @@ func TestAgentLogs(t *testing.T) {
 		listStatus           int
 		logsStatus           int
 		logsBody             string
-		// logsSource is the paged reply's source; the server wraps logsBody, a JSON array, in a page.
-		logsSource string
-		// legacyServer answers with logsBody as is, as a server that predates paging does.
-		legacyServer bool
-		// via is ASTRO_VIA for the run, as ast mcp sets it.
+		// The server wraps logsBody in a page unless legacyServer is set.
+		logsSource     string
+		legacyServer   bool
 		via            string
 		wantErr        bool
 		wantErrText    string
@@ -900,9 +897,6 @@ func TestAgentLogs(t *testing.T) {
 	}
 }
 
-// TestAgentLogsPaging runs the command against a server that pages as
-// astro-server does with paged=true, so it covers the requests after the first
-// and the notes that only paging prints.
 func TestAgentLogsPaging(t *testing.T) {
 	distinct := func(n int) []logEntry {
 		entries := make([]logEntry, n)
@@ -915,9 +909,8 @@ func TestAgentLogsPaging(t *testing.T) {
 	lines6000 := distinct(6000)
 
 	cases := []struct {
-		name   string
-		stored []logEntry
-		// legacy answers with a bare array, as a server that predates paging does.
+		name      string
+		stored    []logEntry
 		legacy    bool
 		source    string
 		skippedAt string

@@ -18,19 +18,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestLiveLogsPaging checks the logs cursor against a real server: a paged walk
-// of a fixed window must return exactly the lines of a reference read made of
-// forward queries that each came back under their limit. It reports the
-// pagination spec's performance parameters from the X-Astro-Logs-* headers.
-//
 // Run it against an account and deployment you may read:
 //
 //	ASTRO_ACCOUNT=<account> LIVE_LOGS_DEPLOYMENT=<id> LIVE_LOGS_WORKLOAD=<name> \
 //	LIVE_LOGS_SINCE=<RFC3339> LIVE_LOGS_UNTIL=<RFC3339> [LIVE_LOGS_PAGE=500] \
 //	go test -tags livelogs -run TestLiveLogsPaging -v ./cmd/
 //
-// A test binary may not read the sign-in a release build stored in the keychain;
-// set ASTRO_ACCESS_TOKEN to an access token for the account then.
+// A test binary can't read a release build's keychain sign-in, so set ASTRO_ACCESS_TOKEN.
 func TestLiveLogsPaging(t *testing.T) {
 	dep, workload := os.Getenv("LIVE_LOGS_DEPLOYMENT"), os.Getenv("LIVE_LOGS_WORKLOAD")
 	since, errSince := time.Parse(time.RFC3339, os.Getenv("LIVE_LOGS_SINCE"))
@@ -46,7 +40,7 @@ func TestLiveLogsPaging(t *testing.T) {
 	at, err := getCurrentAccountToken(ctx)
 	require.NoError(t, err)
 
-	// A plain request, since the measurement is in the response headers apiCall doesn't return.
+	// apiCall doesn't return response headers.
 	get := func(q url.Values) ([]byte, http.Header) {
 		q.Set("workload", workload)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/deployments/%s/logs?%s", agentBaseURL(), url.PathEscape(dep), q.Encode()), nil)
@@ -61,7 +55,6 @@ func TestLiveLogsPaging(t *testing.T) {
 		return raw, resp.Header
 	}
 
-	// The reference reads forward, splitting any range whose reply reaches the limit.
 	var reference []logEntry
 	var read func(a, b time.Time)
 	read = func(a, b time.Time) {
@@ -79,7 +72,6 @@ func TestLiveLogsPaging(t *testing.T) {
 	}
 	read(since, until)
 
-	// pageStat is one page of the walk and what its headers measured, or -1 when a header is missing.
 	type pageStat struct {
 		entries          []logEntry
 		queries, scanned int

@@ -102,7 +102,7 @@ type mcpParam struct {
 	flag       *pflag.Flag
 	required   bool
 	positional bool
-	// max caps an integer flag's value, or is zero for no cap.
+	// max is zero for no cap.
 	max int
 }
 

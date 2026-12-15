@@ -28,16 +28,13 @@ const agentLogsDefaultWindow = 15 * time.Minute
 // default. The server defaults to 200, which is a few seconds of a debug-level sidecar.
 const agentLogsDefaultLines = 500
 
-// agentLogsMaxLines bounds --limit.
 const agentLogsMaxLines = 50000
 
-// agentLogsPageLines is the most lines one page holds: astro-server's loki.MaxPageSize.
+// agentLogsPageLines is astro-server's loki.MaxPageSize.
 const agentLogsPageLines = 5000
 
-// agentLogsMCPLimit is the most limit allows through ast mcp: one page.
 const agentLogsMCPLimit = agentLogsPageLines
 
-// agentLogsLimitCap is the most --limit allows where the command runs.
 func agentLogsLimitCap() int {
 	if os.Getenv(envvar.Via) == "mcp" {
 		return agentLogsMCPLimit
@@ -795,7 +792,6 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		q.Set("workload", workload)
 		q.Set("container", container)
 		q.Set("paged", "true")
-		// A cursor carries its read's window; the first page states it.
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		} else {
@@ -804,7 +800,7 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 				q.Set("until", formatLogTime(window.End))
 			}
 		}
-		// Older servers ignore paged, so backward keeps them returning the newest lines.
+		// Older servers ignore paged; backward keeps their reply the newest lines.
 		q.Set("direction", "backward")
 		q.Set("tailLines", strconv.Itoa(n))
 		pageURL := fmt.Sprintf("%s/api/v1/deployments/%s/logs?%s", agentBaseURL(), url.PathEscape(dep.ID), q.Encode())
