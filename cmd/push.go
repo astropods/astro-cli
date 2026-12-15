@@ -109,6 +109,23 @@ func checkBlueprintPushPermission(ctx context.Context, serverURL string, at Acco
 	return errBlueprintPushPermissionVerdict(at.Account, agentName, status)
 }
 
+// checkRegistrationPayload sends the register body as a dry run. The server
+// answers a dry run before reading the body, so this checks nothing the
+// permission check didn't. What it adds is the trip through Cloudflare: the
+// commit message and AGENT.md are free text its firewall can take for an
+// attack, and finding that out before the build saves building and pushing
+// images a register call would then refuse.
+func checkRegistrationPayload(ctx context.Context, serverURL, account, token, agentName string, payload map[string]any, verbose bool) error {
+	reqURL := apiPath(serverURL, account, "agents", agentName, "register") + "?dryrun=true"
+	headers := http.Header{"X-Cli-Version": []string{buildinfo.Version}}
+	_, err := apiCallWithHeaders(ctx, http.MethodPost, reqURL, payload, token, headers, verbose, nil)
+	var apiErr *apiError
+	if errors.As(err, &apiErr) && apiErr.isFirewallBlock() {
+		return errRegistrationBlockedByFirewall(apiErr.RayID)
+	}
+	return err
+}
+
 // blueprintExistenceInfo is the subset of the GET /agents/:account/:name
 // response blueprintExists needs to tell a free name from an existing one,
 // and an existing one from an archived one.
@@ -265,11 +282,12 @@ func runPush(ctx context.Context, w, errW io.Writer, at AccountToken, cfg PushPi
 		CollectComponents().
 		ResolveVisibility(). // prompt before any expensive work
 		CollectGitMetadata().
+		LoadReadme().
+		CheckRegistration(). // before the build: a firewall block fails fast
 		Build().
 		Push().
 		TransformSpec().
 		StripSecrets().
-		LoadReadme().
 		UploadReadmeAssets().
 		Register().
 		Err(); err != nil {
@@ -466,16 +484,10 @@ func registerAgentWithServer(ctx context.Context, serverURL, agentName, buildID,
 	return errRegistrationFailed(err)
 }
 
-func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, registry, specContent, readme string, readmeAssets map[string]string, visibility string, verbose bool, skipAuth bool, account string, metadata gitmetadata.Metadata) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	accountName := ""
-	registryParts := strings.Split(registry, "/")
-	if len(registryParts) >= 2 {
-		accountName = registryParts[len(registryParts)-1]
-	}
-
+// registrationPayload is the body of a register call. The dry run in
+// checkRegistrationPayload sends the same body, so a firewall that would stop
+// the real call stops the dry run first, before any image is built.
+func registrationPayload(buildID, registry, specContent, readme string, readmeAssets map[string]string, visibility string, metadata gitmetadata.Metadata) map[string]any {
 	payload := map[string]any{
 		"build_id":     buildID,
 		"registry":     registry,
@@ -499,7 +511,20 @@ func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, r
 	} else if metadata.WorkingTreeStatusKnown {
 		payload["working_tree_dirty"] = false
 	}
+	return payload
+}
 
+func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, registry, specContent, readme string, readmeAssets map[string]string, visibility string, verbose bool, skipAuth bool, account string, metadata gitmetadata.Metadata) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	accountName := ""
+	registryParts := strings.Split(registry, "/")
+	if len(registryParts) >= 2 {
+		accountName = registryParts[len(registryParts)-1]
+	}
+
+	payload := registrationPayload(buildID, registry, specContent, readme, readmeAssets, visibility, metadata)
 	jsonData, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal request: %w", err)
@@ -599,6 +624,9 @@ func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, r
 		}
 
 		apiErr := newAPIError(resp.StatusCode, body)
+		if apiErr.isFirewallBlock() {
+			return errRegistrationBlockedByFirewall(apiErr.RayID)
+		}
 		if resp.StatusCode == http.StatusUnauthorized {
 			return errRegistrationUnauthorized(apiErr.summary())
 		}

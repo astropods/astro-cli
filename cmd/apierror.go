@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -48,7 +49,14 @@ type apiError struct {
 	Message    string
 	Details    string
 	Body       string
+	// RayID is set when the body is a Cloudflare error page rather than the
+	// server's answer: the request stopped at Cloudflare.
+	RayID string
 }
+
+// cloudflareRayID finds the Ray ID on the HTML page Cloudflare answers with
+// when it stops a request, e.g. "Cloudflare Ray ID: <strong>a6a6879f1e5141ef</strong>".
+var cloudflareRayID = regexp.MustCompile(`Cloudflare Ray ID:\s*(?:<[^>]*>\s*)*([0-9a-f]{8,})`)
 
 // newAPIError builds the error for a non-2xx response. It never fails: a body it
 // cannot parse is carried through verbatim, because a CLI that swallowed an
@@ -64,8 +72,16 @@ func newAPIError(statusCode int, body []byte) *apiError {
 	}
 	if err := json.Unmarshal(body, &parsed); err == nil {
 		e.Message, e.Code, e.Reason, e.Action, e.Details = parsed.Error, parsed.Code, parsed.Reason, parsed.Action, parsed.Details
+	} else if m := cloudflareRayID.FindSubmatch(body); m != nil {
+		e.RayID = string(m[1])
 	}
 	return e
+}
+
+// isFirewallBlock reports a 403 from Cloudflare's firewall: the request never
+// reached the server, so it says nothing about the caller's permissions.
+func (e *apiError) isFirewallBlock() bool {
+	return e != nil && e.RayID != "" && e.StatusCode == http.StatusForbidden
 }
 
 // isBillingSuspended reports whether the account was refused for billing.
@@ -118,6 +134,9 @@ func (e *apiError) Error() string {
 			return detail
 		}
 	}
+	if e.RayID != "" {
+		return msgCloudflareRefusal(e.StatusCode, e.RayID)
+	}
 	// An uncoded body keeps the shape scripts match: its details are often a
 	// raw Go error and its error a bare token, neither a sentence on its own.
 	return fmt.Sprintf("server returned status %d: %s", e.StatusCode, e.Body)
@@ -154,8 +173,8 @@ func (e *apiError) summary() string {
 	if detail := e.detailSentence(); detail != "" {
 		return detail
 	}
-	if json.Valid([]byte(e.Body)) {
-		return ""
+	if json.Valid([]byte(e.Body)) || e.RayID != "" {
+		return "" // a Cloudflare page is a whole HTML document; -v prints it
 	}
 	return e.Body
 }

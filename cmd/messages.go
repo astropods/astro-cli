@@ -512,6 +512,36 @@ func errServerStatus(status int, summary string) error {
 	return fmt.Errorf("server returned status %d: %s", status, summary)
 }
 
+// msgCloudflareRefusal names a response Cloudflare sent in the server's place.
+// Its page is HTML meant for a browser, so only the Ray ID is kept.
+func msgCloudflareRefusal(status int, rayID string) string {
+	if status == http.StatusForbidden {
+		return fmt.Sprintf("Astropods' firewall blocked the request (Cloudflare Ray ID %s)", rayID)
+	}
+	return fmt.Sprintf("Cloudflare answered with status %d instead of Astropods (Ray ID %s)", status, rayID)
+}
+
+func msgFirewallBlockedHeadline() string {
+	return "Astropods' firewall blocked the request"
+}
+
+func msgFixFirewallBlock(rayID string) string {
+	return fmt.Sprintf("Something in the request looked like an attack to it. If this keeps happening, send Cloudflare Ray ID %s to Astropods support.", rayID)
+}
+
+// errRegistrationBlockedByFirewall explains a register call Cloudflare
+// stopped. The free text in it is AGENT.md and the commit message, and only
+// the commit message changes from one push to the next.
+func errRegistrationBlockedByFirewall(rayID string) error {
+	return newCLIError(msgFirewallBlockedHeadline(), msgFixRegistrationFirewallBlock(rayID), nil)
+}
+
+func msgFixRegistrationFirewallBlock(rayID string) string {
+	return fmt.Sprintf("Something in it looked like an attack, most often the Git commit message sent with the build. "+
+		"Retry with '%s push -m \"<short message>\"'. If it's still blocked, send Cloudflare Ray ID %s to Astropods support.",
+		buildinfo.BinaryName, rayID)
+}
+
 func errRegistrationUnauthorized(summary string) error {
 	return newCLIError(msgRequestFailedHeadline(http.StatusUnauthorized), msgFixSignIn(), serverSentence(summary))
 }

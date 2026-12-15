@@ -65,6 +65,15 @@ Commit messages are truncated to at most 8 KiB without splitting a UTF-8 code
 point. The server accepts nonempty SHA values only when they are 40- or
 64-character hexadecimal object IDs and applies the same 8 KiB message limit.
 
+Before the build, `ast push` sends the same request body to
+`register?dryrun=true`. The server answers a dry run before reading the body,
+so this adds no server check. It exists for the firewall in front of the
+server: Cloudflare can block a request whose free text (the commit message,
+AGENT.md) looks like an attack, and the dry run surfaces that before images
+are built and pushed. A blocked request is reported as a firewall block with
+its Cloudflare Ray ID and a suggestion to retry with `--message`, not as a
+permission refusal.
+
 Git provenance is registration metadata only. `ast build` does not collect it,
 and commit messages are not written to OCI image labels.
 

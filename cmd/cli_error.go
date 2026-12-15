@@ -72,6 +72,10 @@ func explainError(err error) *cliError {
 		if apiErr.isBillingSuspended() {
 			return newCLIError(msgBillingSuspendedHeadline(), billingNextStep(apiErr.Action), serverSentence(apiErr.detailSentence()))
 		}
+		if apiErr.isFirewallBlock() {
+			// Not a permission refusal: the request never reached the server.
+			return newCLIError(msgFirewallBlockedHeadline(), msgFixFirewallBlock(apiErr.RayID), nil)
+		}
 		return explainAPIError(err, apiErr)
 	}
 	if unreachable := asUnreachable(err); unreachable != nil {
