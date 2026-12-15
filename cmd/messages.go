@@ -537,7 +537,7 @@ func errRegistrationBlockedByFirewall(rayID string) error {
 }
 
 func msgFixRegistrationFirewallBlock(rayID string) string {
-	return fmt.Sprintf("Something in it looked like an attack, most often the Git commit message sent with the build. "+
+	return fmt.Sprintf("Something in it looked like an attack, most often the Git commit title sent with the build. "+
 		"Retry with '%s push -m \"<short message>\"'. If it's still blocked, send Cloudflare Ray ID %s to Astropods support.",
 		buildinfo.BinaryName, rayID)
 }

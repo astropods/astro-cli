@@ -54,7 +54,7 @@ The registration request may contain:
 | Field | Serialization rule |
 |---|---|
 | `commit_sha` | Send only when nonempty. It is the full `HEAD` object ID from the selected spec's repository. |
-| `commit_message` | Send only when nonempty. It is the `--message` value when set, otherwise the full `HEAD` message, including its body, with trailing line endings removed. |
+| `commit_message` | Send only when nonempty. It is the `--message` value when set, otherwise the subject (title) of the `HEAD` message, without its body (`git show -s --format=%s`). |
 | `working_tree_dirty` | Send `true` for detected dirtiness, `false` only for a fully verified clean path set, and omit when status is unknown or provenance is incomplete. |
 
 Commit and status lookups are independent. A failed commit lookup does not
@@ -68,7 +68,7 @@ point. The server accepts nonempty SHA values only when they are 40- or
 Before the build, `ast push` sends the same request body to
 `register?dryrun=true`. The server answers a dry run before reading the body,
 so this adds no server check. It exists for the firewall in front of the
-server: Cloudflare can block a request whose free text (the commit message,
+server: Cloudflare can block a request whose free text (the commit subject,
 AGENT.md) looks like an attack, and the dry run surfaces that before images
 are built and pushed. A blocked request is reported as a firewall block with
 its Cloudflare Ray ID and a suggestion to retry with `--message`, not as a
@@ -79,6 +79,11 @@ and commit messages are not written to OCI image labels.
 
 ## Rationale
 
+- **Send the subject, not the whole message:** the Builds UI shows only the
+  title, so the body bought nothing on the server. It did put free text in the
+  register call (commands, paths, cron expressions) that Cloudflare's firewall
+  can block. Git joins a first paragraph that wraps over several lines into one
+  subject line.
 - **Block known-dirty normal pushes:** the images are about to be built from
   the checked inputs, so silently associating them with `HEAD` would claim a
   reproducibility guarantee the commit cannot provide. `--allow-dirty` makes
