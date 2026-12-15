@@ -102,6 +102,8 @@ type mcpParam struct {
 	flag       *pflag.Flag
 	required   bool
 	positional bool
+	// max caps an integer flag's value, or is zero for no cap.
+	max int
 }
 
 type mcpTool struct {
@@ -219,8 +221,14 @@ func buildMCPTool(c *cobra.Command, policy mcpPolicy) (mcpTool, error) {
 			t.hasJSON = true
 			prop.Default = json.RawMessage("true")
 		}
+		maxInt := policy.maxInts[f.Name]
+		if maxInt != 0 {
+			m := float64(maxInt)
+			prop.Maximum = &m
+			prop.Description = msgMCPDescriptionWithMax(f.Usage, maxInt)
+		}
 		schema.Properties[f.Name] = prop
-		t.params = append(t.params, mcpParam{name: f.Name, flag: f})
+		t.params = append(t.params, mcpParam{name: f.Name, flag: f, max: maxInt})
 	}
 	c.NonInheritedFlags().VisitAll(addFlag)
 	c.InheritedFlags().VisitAll(addFlag)
@@ -390,6 +398,9 @@ func mcpFlagArgs(p mcpParam, v any) ([]string, error) {
 		n, ok := v.(float64)
 		if !ok || n != math.Trunc(n) {
 			return nil, errMCPInputType(p.name, "an integer")
+		}
+		if p.max != 0 && n > float64(p.max) {
+			return nil, errMCPInputAboveMax(p.name, p.max)
 		}
 		return []string{flag + strconv.FormatInt(int64(n), 10)}, nil
 	case "float32", "float64":

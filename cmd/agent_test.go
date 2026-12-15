@@ -2,12 +2,15 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -642,8 +645,8 @@ func TestAgentLogs(t *testing.T) {
 	}
 	logsPayload := `[{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}]`
 	ssePayload := "data: {\"timestamp\":\"2026-01-01T10:00:00Z\",\"level\":\"\",\"message\":\"agent started\"}\n\n"
-	// fullPage fills the first request, which asks for the limit plus the overlap.
-	fullPage := make([]string, agentLogsDefaultLines+agentLogsBatchLines/10)
+	// fullPage holds more lines than the default limit.
+	fullPage := make([]string, 2*agentLogsDefaultLines)
 	for i := range fullPage {
 		fullPage[i] = `{"timestamp":"2026-01-01T10:00:00Z","level":"","message":"agent started"}`
 	}
@@ -679,15 +682,19 @@ func TestAgentLogs(t *testing.T) {
 		listStatus           int
 		logsStatus           int
 		logsBody             string
-		wantErr              bool
-		wantErrText          string
-		wantNoRequests       bool
-		wantOut              string
-		wantExactOut         string
-		wantErrOut           string
-		wantNoOut            bool
-		wantWorkload         string
-		wantContainer        string
+		// logsSource is the paged reply's source; the server wraps logsBody, a JSON array, in a page.
+		logsSource string
+		// legacyServer answers with logsBody as is, as a server that predates paging does.
+		legacyServer   bool
+		wantErr        bool
+		wantErrText    string
+		wantNoRequests bool
+		wantOut        string
+		wantExactOut   string
+		wantErrOut     string
+		wantNoOut      bool
+		wantWorkload   string
+		wantContainer  string
 	}{
 		{name: "default agent workload, no container", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantOut: "agent started", wantWorkload: "my-agent-agent", wantContainer: ""},
 		{name: "logs print one line per entry with no header", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantExactOut: "2026-01-01T10:00:00Z INFO agent started\n", wantWorkload: "my-agent-agent"},
@@ -710,13 +717,13 @@ func TestAgentLogs(t *testing.T) {
 		{name: "--since takes a timestamp and sends it as written, in UTC", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--until alone counts the default window back from it", until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantWindow: time.Hour + agentLogsDefaultWindow, wantUntilAgo: time.Hour, wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "a full page with fixed ends names them in the cap note", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fullPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsCapped(agentLogsDefaultLines, logWindow{Start: sinceTime, End: untilTime}, false) + "\n", wantWorkload: "my-agent-agent"},
-		{name: "--limit asks the server for that many lines and the overlap", limit: "1200", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantTailLines: "1700", wantOut: "agent started", wantWorkload: "my-agent-agent"},
+		{name: "--limit asks the server for that many lines", limit: "1200", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantTailLines: "1200", wantOut: "agent started", wantWorkload: "my-agent-agent"},
 		{name: "--limit with --tail names the conflict before the range", tail: true, limit: "0", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitWithTail().Error()},
 		{name: "--limit cannot be combined with --tail", tail: true, limit: "100", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitWithTail().Error()},
 		{name: "--limit rejects zero", limit: "0", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitOutOfRange(0, agentLogsMaxLines).Error()},
 		{name: "--limit rejects more than the most it holds", limit: "50001", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitOutOfRange(50001, agentLogsMaxLines).Error()},
 		{name: "--until with no logs names the window's ends", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantSince: sinceTime, wantUntil: untilTime, wantNoOut: true, wantErrOut: msgNoLogsFound(logWindow{Start: sinceTime, End: untilTime}) + "\n", wantWorkload: "my-agent-agent"},
-		{name: "a line past --until says the cluster ignored it, with no hint", since: "2h", until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fallbackPagePayload, wantWindow: 2 * time.Hour, wantUntil: untilTime, wantOut: "agent started", wantErrOut: msgLogsUntilIgnored() + "\n", wantWorkload: "my-agent-agent"},
+		{name: "an older server's lines outside the window are dropped", since: sinceStamp, until: untilStamp, legacyServer: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fallbackPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantNoOut: true, wantErrOut: msgNoLogsServerCannotPage() + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--until rejects a negative duration", until: "-1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilNegative(-time.Hour).Error()},
 		{name: "--until cannot be combined with --tail", tail: true, until: "1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilWithTail().Error()},
 		{name: "--until not after --since names both", since: afterUntilTime.Format(time.RFC3339Nano), until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilNotAfterSince(afterUntilTime, untilTime).Error()},
@@ -753,7 +760,15 @@ func TestAgentLogs(t *testing.T) {
 					capturedTailLines = r.URL.Query().Get("tailLines")
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(tc.logsStatus)
-					fmt.Fprint(w, tc.logsBody)
+					body := tc.logsBody
+					if tc.logsStatus == http.StatusOK && !tc.legacyServer && strings.HasPrefix(body, "[") && r.URL.Query().Get("paged") == "true" {
+						source := tc.logsSource
+						if source == "" {
+							source = "loki"
+						}
+						body = fmt.Sprintf(`{"entries":%s,"has_more":false,"source":%q}`, body, source)
+					}
+					fmt.Fprint(w, body)
 				} else if strings.Contains(r.URL.Path, "/deployments/") {
 					jsonHandler(http.StatusOK, detailPayload)(w, r)
 				} else {
@@ -878,88 +893,90 @@ func TestAgentLogs(t *testing.T) {
 	}
 }
 
-// TestAgentLogsPaging runs the command against a server that keeps lines and
-// answers each request as Loki does, so it covers the requests after the first
+// TestAgentLogsPaging runs the command against a server that pages as
+// astro-server does with paged=true, so it covers the requests after the first
 // and the notes that only paging prints.
 func TestAgentLogsPaging(t *testing.T) {
-	base := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	distinct := func(n int) []logEntry {
 		entries := make([]logEntry, n)
+		base := time.Now().UTC().Add(-10 * time.Minute)
 		for i := range entries {
 			entries[i] = logEntry{Timestamp: formatLogTime(base.Add(time.Duration(i) * time.Millisecond)), Message: fmt.Sprintf("line %d", i)}
 		}
 		return entries
 	}
-	burstAt := base.Add(time.Hour)
-	burst := distinct(10)
-	for i := range agentLogsBatchLines + 3 {
-		burst = append(burst, logEntry{Timestamp: formatLogTime(burstAt), Message: fmt.Sprintf("burst %d", i)})
-	}
 	lines6000 := distinct(6000)
-	// The first batch's oldest tenth is read again, so the second request ends just past the cut above it.
-	cutOfFirstBatch, err := time.Parse(time.RFC3339, lines6000[6000-agentLogsBatchLines+agentLogsBatchLines/10].Timestamp)
-	require.NoError(t, err)
 
 	cases := []struct {
-		name        string
-		stored      []logEntry
-		ignoreUntil bool
+		name   string
+		stored []logEntry
+		// legacy answers with a bare array, as a server that predates paging does.
+		legacy    bool
+		source    string
+		skippedAt string
 		// failSecond makes the second logs request fail with a 502.
-		failSecond   bool
-		limit        int
-		wantLines    int
-		wantRequests int
-		// wantSecondUntil is the until the second request sends, or zero to skip the check.
-		wantSecondUntil time.Time
-		wantErrOut      func(start time.Time) string
-		// wantErr is the error runAgentLogs returns, or empty for none.
-		wantErr string
+		failSecond bool
+		limit      int
+		wantLines  int
+		wantAsked  []string
+		wantErrOut func(start time.Time) string
+		wantErr    string
 	}{
 		{
-			name: "paging past one batch keeps since and ends just past the cut", stored: lines6000, limit: 5500,
-			wantLines: 5500, wantRequests: 2, wantSecondUntil: cutOfFirstBatch.Add(time.Nanosecond),
+			name: "paging past one page follows the cursor and asks only for what's left", stored: lines6000, limit: 5500,
+			wantLines: 5500, wantAsked: []string{"5000", "500"},
 			wantErrOut: func(start time.Time) string {
 				return msgLogsCapped(5500, logWindow{Start: start, Last: agentLogsDefaultWindow}, false) + "\n"
 			},
 		},
 		{
-			name: "a fallback that ignores until on the second batch says older lines can't be read", stored: lines6000, ignoreUntil: true, limit: 6000,
-			wantLines: agentLogsBatchLines, wantRequests: 2,
-			wantErrOut: func(time.Time) string { return msgLogsCannotPage(agentLogsBatchLines) + "\n" },
-		},
-		{
-			name: "a failed later batch prints the lines read so far and exits with an error", stored: lines6000, failSecond: true, limit: 6000,
-			wantLines: agentLogsBatchLines * 9 / 10, wantRequests: 2,
+			name: "a window the pages run out of prints no note", stored: lines6000, limit: 10000,
+			wantLines: 6000, wantAsked: []string{"5000", "5000"},
 			wantErrOut: func(time.Time) string { return "" },
-			wantErr:    errLogsStoppedEarly(agentLogsBatchLines*9/10, errors.New("")).Error(),
 		},
 		{
-			name: "a capped read at the most --limit allows points to --until", stored: distinct(55000), limit: agentLogsMaxLines,
-			wantLines: agentLogsMaxLines, wantRequests: 12,
+			name: "a capped read at the most --limit allows points to the window flags", stored: distinct(55000), limit: agentLogsMaxLines,
+			wantLines: agentLogsMaxLines, wantAsked: slices.Repeat([]string{"5000"}, 10),
 			wantErrOut: func(start time.Time) string {
 				return msgLogsCapped(agentLogsMaxLines, logWindow{Start: start, Last: agentLogsDefaultWindow}, true) + "\n"
 			},
 		},
 		{
-			name: "a fallback pod with fewer lines than a batch prints no can't-page note", stored: distinct(3000), ignoreUntil: true, limit: 6000,
-			wantLines: 3000, wantRequests: 2,
+			name: "a skipped instant is reported", stored: lines6000[:10], skippedAt: "2026-01-01T10:00:00.005Z", limit: 100,
+			wantLines: 10, wantAsked: []string{"100"},
+			wantErrOut: func(time.Time) string { return msgLogsInstantSkipped("2026-01-01T10:00:00.005Z") + "\n" },
+		},
+		{
+			name: "a full Kubernetes fallback page says older lines can't be read", stored: lines6000, source: logsSourceKubernetes, limit: 6000,
+			wantLines: agentLogsPageLines, wantAsked: []string{"5000"},
+			wantErrOut: func(time.Time) string { return msgLogsCannotPage(agentLogsPageLines) + "\n" },
+		},
+		{
+			name: "a Kubernetes fallback pod with fewer lines prints no note", stored: lines6000[:3000], source: logsSourceKubernetes, limit: 6000,
+			wantLines: 3000, wantAsked: []string{"5000"},
 			wantErrOut: func(time.Time) string { return "" },
 		},
 		{
-			name: "an instant with more lines than a batch is skipped with a note", stored: burst, limit: 6000,
-			wantLines: agentLogsBatchLines + 10, wantRequests: 3,
-			wantErrOut: func(time.Time) string { return msgLogsInstantSkipped(agentLogsBatchLines, burstAt) + "\n" },
+			name: "an older server is read once and says it can't page", stored: lines6000, legacy: true, limit: 6000,
+			wantLines: agentLogsPageLines, wantAsked: []string{"5000"},
+			wantErrOut: func(time.Time) string { return msgLogsServerCannotPage(agentLogsPageLines) + "\n" },
+		},
+		{
+			name: "a failed later page prints the lines read so far, and its skipped instants, then exits with an error", stored: lines6000, failSecond: true,
+			skippedAt: "2026-01-01T10:00:05Z", limit: 6000,
+			wantLines: agentLogsPageLines, wantAsked: []string{"5000", "1000"},
+			wantErrOut: func(time.Time) string { return msgLogsInstantSkipped("2026-01-01T10:00:05Z") + "\n" },
+			wantErr:    errLogsStoppedEarly(agentLogsPageLines, errors.New("")).Error(),
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			type logsRequest struct{ since, until string }
-			var requests []logsRequest
+			var requests []url.Values
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case strings.Contains(r.URL.Path, "/logs"):
 					q := r.URL.Query()
-					requests = append(requests, logsRequest{since: q.Get("since"), until: q.Get("until")})
+					requests = append(requests, q)
 					if tc.failSecond && len(requests) == 2 {
 						w.WriteHeader(http.StatusBadGateway)
 						return
@@ -969,16 +986,28 @@ func TestAgentLogsPaging(t *testing.T) {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
-					var before []logEntry
-					until, _ := time.Parse(time.RFC3339, q.Get("until"))
-					for _, e := range tc.stored {
-						ts, _ := time.Parse(time.RFC3339, e.Timestamp)
-						if tc.ignoreUntil || until.IsZero() || ts.Before(until) {
-							before = append(before, e)
+					end := len(tc.stored)
+					if c := q.Get("cursor"); c != "" {
+						end, err = strconv.Atoi(c)
+						if !assert.NoError(t, err, "the cursor is one the server handed out") {
+							w.WriteHeader(http.StatusBadRequest)
+							return
 						}
 					}
+					start := max(0, end-n)
 					w.Header().Set("Content-Type", "application/json")
-					assert.NoError(t, json.NewEncoder(w).Encode(before[max(0, len(before)-n):]))
+					if tc.legacy {
+						assert.NoError(t, json.NewEncoder(w).Encode(tc.stored[start:end]))
+						return
+					}
+					reply := map[string]any{"entries": tc.stored[start:end], "has_more": false, "source": cmp.Or(tc.source, "loki"), "truncated": tc.source != "" && start > 0}
+					if start > 0 && tc.source == "" {
+						reply["has_more"], reply["next_cursor"] = true, strconv.Itoa(start)
+					}
+					if len(requests) == 1 && tc.skippedAt != "" {
+						reply["skipped_at"] = []string{tc.skippedAt}
+					}
+					assert.NoError(t, json.NewEncoder(w).Encode(reply))
 				case strings.Contains(r.URL.Path, "/deployments/"):
 					jsonHandler(http.StatusOK, map[string]any{"deployment": map[string]any{
 						"id":        "dep-abc-123",
@@ -1010,16 +1039,18 @@ func TestAgentLogsPaging(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			require.Len(t, requests, tc.wantRequests)
-			for _, req := range requests[1:] {
-				assert.Equal(t, requests[0].since, req.since, "every batch reads the same window start")
-				assert.NotEmpty(t, req.until, "batches after the first end at the previous batch's oldest line")
+			var asked []string
+			for _, q := range requests {
+				asked = append(asked, q.Get("tailLines"))
+				assert.Equal(t, "true", q.Get("paged"), "every request asks for a page")
 			}
-			if !tc.wantSecondUntil.IsZero() {
-				assert.Equal(t, formatLogTime(tc.wantSecondUntil), requests[1].until)
+			assert.Equal(t, tc.wantAsked, asked, "lines asked for per request")
+			for _, q := range requests[1:] {
+				assert.NotEmpty(t, q.Get("cursor"), "pages after the first follow the server's cursor")
+				assert.Empty(t, q.Get("since"), "the cursor carries the window, so later pages don't restate it")
 			}
 			assert.Equal(t, tc.wantLines, strings.Count(out.String(), "\n"))
-			start, err := time.Parse(time.RFC3339, requests[0].since)
+			start, err := time.Parse(time.RFC3339, requests[0].Get("since"))
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantErrOut(start), errOut.String())
 		})

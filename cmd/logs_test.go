@@ -4,400 +4,278 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"slices"
-	"strings"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/astropods/astro-cli/internal/envvar"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestPrintLogs_FormatsEntries(t *testing.T) {
-	body := strings.NewReader(`[
-		{"timestamp":"2026-04-13T10:00:00Z","level":"INFO","message":"agent started"},
-		{"timestamp":"2026-04-13T10:00:01Z","level":"ERROR","message":"connection failed"},
-		{"timestamp":"2026-04-13T10:00:02Z","level":"WARN","message":"retry attempt 1"}
-	]`)
-
-	var buf bytes.Buffer
-	entries, err := decodeLogs(body)
-	require.NoError(t, err)
-	printLogs(&buf, entries)
-	out := buf.String()
-
-	if !strings.Contains(out, "2026-04-13T10:00:00Z INFO agent started") {
-		t.Errorf("missing INFO line in output:\n%s", out)
+func TestPrintLogs(t *testing.T) {
+	cases := []struct {
+		name    string
+		entries []logEntry
+		want    string
+	}{
+		{name: "one line per entry", entries: []logEntry{{Timestamp: "2026-04-13T10:00:00Z", Level: "ERROR", Message: "connection failed"}, {Timestamp: "2026-04-13T10:00:01Z", Level: "WARN", Message: "retry attempt 1"}},
+			want: "2026-04-13T10:00:00Z ERROR connection failed\n2026-04-13T10:00:01Z WARN retry attempt 1\n"},
+		{name: "an empty level prints as INFO", entries: []logEntry{{Timestamp: "2026-04-13T10:00:00Z", Message: "no level set"}}, want: "2026-04-13T10:00:00Z INFO no level set\n"},
+		{name: "no timestamp leaves it out", entries: []logEntry{{Level: "INFO", Message: "no timestamp"}}, want: "INFO no timestamp\n"},
+		{name: "no entries print nothing, since the caller writes the empty hint to stderr", entries: nil, want: ""},
 	}
-	if !strings.Contains(out, "2026-04-13T10:00:01Z ERROR connection failed") {
-		t.Errorf("missing ERROR line in output:\n%s", out)
-	}
-	if !strings.Contains(out, "2026-04-13T10:00:02Z WARN retry attempt 1") {
-		t.Errorf("missing WARN line in output:\n%s", out)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			printLogs(&buf, tc.entries)
+			assert.Equal(t, tc.want, buf.String())
+		})
 	}
 }
 
-func TestPrintLogs_EmptyLevelDefaultsToInfo(t *testing.T) {
-	body := strings.NewReader(`[{"timestamp":"2026-04-13T10:00:00Z","level":"","message":"no level set"}]`)
-
-	var buf bytes.Buffer
-	entries, err := decodeLogs(body)
-	require.NoError(t, err)
-	printLogs(&buf, entries)
-
-	if !strings.Contains(buf.String(), "INFO no level set") {
-		t.Errorf("expected INFO fallback in output:\n%s", buf.String())
+func TestDecodeLogsReply(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		want    logsReply
+		wantErr bool
+	}{
+		{name: "a page", raw: `{"entries":[{"timestamp":"t","level":"info","message":"m"}],"has_more":true,"next_cursor":"c","source":"loki","truncated":true,"skipped_at":["s"]}`,
+			want: logsReply{Entries: []logEntry{{Timestamp: "t", Level: "info", Message: "m"}}, HasMore: true, NextCursor: "c", Source: "loki", Truncated: true, SkippedAt: []string{"s"}}},
+		{name: "an older server's bare array", raw: "  \n[{\"timestamp\":\"t\",\"level\":\"\",\"message\":\"m\"}]", want: logsReply{Entries: []logEntry{{Timestamp: "t", Message: "m"}}, Legacy: true}},
+		{name: "not JSON", raw: `not json`, wantErr: true},
+		{name: "a broken array", raw: `[{`, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := decodeLogsReply([]byte(tc.raw))
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
 	}
 }
 
-func TestPrintLogs_NoTimestampOmitsIt(t *testing.T) {
-	body := strings.NewReader(`[{"timestamp":"","level":"INFO","message":"no timestamp"}]`)
+// pagedServer answers like astro-server with paged=true: the newest n stored
+// lines before the cursor, which is the index the previous page started at.
+type pagedServer struct {
+	stored []logEntry
+	// kubernetes answers as the fallback: one reply, truncated when older lines remain.
+	kubernetes bool
+	// skippedAt is set on the first reply.
+	skippedAt string
+	// stuck makes every reply hand back the same cursor.
+	stuck bool
+	// failOn makes that request, counting from 1, fail.
+	failOn int
+	asked  []int
+}
 
-	var buf bytes.Buffer
-	entries, err := decodeLogs(body)
-	require.NoError(t, err)
-	printLogs(&buf, entries)
+var errPagedServer = errors.New("server returned status 502")
 
-	if !strings.Contains(buf.String(), "INFO no timestamp") {
-		t.Errorf("expected line without timestamp in output:\n%s", buf.String())
+func (s *pagedServer) fetch(cursor string, n int) (logsReply, error) {
+	s.asked = append(s.asked, n)
+	if len(s.asked) == s.failOn {
+		return logsReply{}, errPagedServer
 	}
+	end := len(s.stored)
+	if cursor == "stuck" {
+		end -= n
+	} else if cursor != "" {
+		var err error
+		if end, err = strconv.Atoi(cursor); err != nil {
+			return logsReply{}, err
+		}
+	}
+	start := max(0, end-n)
+	reply := logsReply{Entries: s.stored[start:end], Source: "loki"}
+	if len(s.asked) == 1 && s.skippedAt != "" {
+		reply.SkippedAt = []string{s.skippedAt}
+	}
+	switch {
+	case s.kubernetes:
+		reply.Source, reply.Truncated = logsSourceKubernetes, start > 0
+	case start > 0:
+		reply.HasMore, reply.NextCursor = true, strconv.Itoa(start)
+		if s.stuck {
+			reply.NextCursor = "stuck"
+		}
+	}
+	return reply, nil
 }
 
-func TestPrintLogs_EmptyArrayPrintsNothing(t *testing.T) {
-	var buf bytes.Buffer
-	entries, err := decodeLogs(strings.NewReader(`[]`))
-	require.NoError(t, err)
-	printLogs(&buf, entries)
-	assert.Empty(t, buf.String(), "the caller writes the empty-result hint to stderr")
-}
-
-func TestDecodeLogs_InvalidJSON(t *testing.T) {
-	_, err := decodeLogs(strings.NewReader(`not json`))
-	require.Error(t, err)
-}
-
-func TestLogTimeSpan(t *testing.T) {
-	entries, err := decodeLogs(strings.NewReader(`[
-		{"timestamp":"2026-04-13T10:00:00.25Z","level":"INFO","message":"first"},
-		{"timestamp":"","level":"INFO","message":"no timestamp"},
-		{"timestamp":"2026-04-13T12:00:00+02:00","level":"INFO","message":"in another zone"},
-		{"timestamp":"2026-04-13T10:30:00Z","level":"INFO","message":"latest"},
-		{"timestamp":"2026-04-13T09:59:00Z","level":"INFO","message":"oldest, out of order"}
-	]`))
-	require.NoError(t, err)
-	oldest, latest := logTimeSpan(entries)
-	assert.True(t, oldest.Equal(time.Date(2026, 4, 13, 9, 59, 0, 0, time.UTC)), "oldest is %s", oldest)
-	assert.True(t, latest.Equal(time.Date(2026, 4, 13, 10, 30, 0, 0, time.UTC)), "latest is %s", latest)
-}
-
-var pageLogsBase = time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
-
-// logsAt builds one line per offset, in nanoseconds after pageLogsBase, numbered in order.
-func logsAt(offsets ...int) []logEntry {
-	entries := make([]logEntry, len(offsets))
-	for i, ns := range offsets {
-		entries[i] = logEntry{Timestamp: formatLogTime(pageLogsBase.Add(time.Duration(ns))), Message: fmt.Sprintf("line %d", i)}
+func entriesN(n int) []logEntry {
+	entries := make([]logEntry, n)
+	for i := range entries {
+		entries[i] = logEntry{Timestamp: fmt.Sprintf("t%05d", i), Message: fmt.Sprintf("line %d", i)}
 	}
 	return entries
 }
 
-// fakeLoki serves stored lines, oldest first, as Loki does: the newest n before
-// an exclusive until. It shuffles lines that share an instant, since the server's
-// sort doesn't keep their order.
-func fakeLoki(stored []logEntry, rng *rand.Rand, requests *int) logFetch {
-	return func(until time.Time, n int) ([]logEntry, error) {
-		*requests++
-		var before []logEntry
-		for _, e := range stored {
-			ts, _ := time.Parse(time.RFC3339, e.Timestamp)
-			if until.IsZero() || ts.Before(until) {
-				before = append(before, e)
-			}
-		}
-		page := slices.Clone(before[max(0, len(before)-n):])
-		for i := 0; i < len(page); {
-			j := i
-			for j < len(page) && page[j].Timestamp == page[i].Timestamp {
-				j++
-			}
-			rng.Shuffle(j-i, func(a, b int) { page[i+a], page[i+b] = page[i+b], page[i+a] })
-			i = j
-		}
-		return page, nil
-	}
-}
-
-// inexactLoki is fakeLoki with prod Loki's edge: a reply cut short by n leaves
-// out drop lines among the region lines just above its oldest, and returns the
-// drop lines below the cut in their place.
-func inexactLoki(stored []logEntry, rng *rand.Rand, requests *int, drop, region int) logFetch {
-	exact := fakeLoki(stored, rng, requests)
-	return func(until time.Time, n int) ([]logEntry, error) {
-		wide, err := exact(until, n+drop)
-		if err != nil || len(wide) < n+drop {
-			*requests--
-			return exact(until, n)
-		}
-		page := slices.Clone(wide)
-		for range drop {
-			i := 2*drop + rng.IntN(region)
-			page = slices.Delete(page, i, i+1)
-		}
-		return page[len(page)-n:], nil
-	}
-}
-
-func timestamps(entries []logEntry) []string {
-	out := make([]string, len(entries))
-	for i, e := range entries {
-		out[i] = e.Timestamp
-	}
-	return out
-}
-
-func TestPageLogs(t *testing.T) {
-	ties := logsAt(0, 0, 1, 1, 1, 2, 3, 3, 3, 4, 5, 5, 6, 7, 7, 7, 8, 9, 9, 9, 10, 11, 11, 12)
-	dupes := logsAt(0, 1, 2, 2, 2, 3)
-	dupes[3].Message, dupes[4].Message = dupes[2].Message, dupes[2].Message
-	burst := logsAt(0, 1, 2, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 7)
+func TestReadLogs(t *testing.T) {
+	stored := entriesN(25)
 	cases := []struct {
 		name         string
-		stored       []logEntry
-		limit, batch int
-		// cap is a lower per-request limit the server applies, or zero for none.
-		cap          int
-		wantCount    int
-		wantMore     bool
-		wantSkipped  time.Time
-		wantRequests int
-		// want is the lines expected when they aren't simply the newest stored.
-		want []logEntry
+		server       pagedServer
+		limit, page  int
+		wantEntries  []logEntry
+		wantOutcome  logsOutcome
+		wantAsked    []int
+		wantSkipped  []string
+		wantK8s      bool
+		wantErr      error
+		wantErrStall bool
 	}{
-		{name: "one batch that isn't full reads the whole window", stored: ties, limit: 500, batch: 1000, wantCount: len(ties), wantRequests: 1},
-		{name: "a short reply to a full-size request is confirmed by one more", stored: ties, limit: 500, batch: 500, wantCount: len(ties), wantRequests: 2},
-		{name: "a server that caps below the batch is paged at its cap", stored: ties, limit: 500, batch: 8, cap: 5, wantCount: len(ties)},
-		{name: "a full batch at the limit stops and says there may be more", stored: ties, limit: 5, batch: 5, wantCount: 5, wantMore: true, wantRequests: 1},
-		{name: "ties across batch ends are neither skipped nor repeated", stored: ties, limit: 500, batch: 4, wantCount: len(ties)},
-		{name: "the limit holds when paging stops inside an instant", stored: ties, limit: 15, batch: 4, wantCount: 15, wantMore: true},
-		{name: "lines trimmed after a short last batch still say there may be more", stored: logsAt(0, 1, 2, 3, 4, 5), limit: 5, batch: 4, wantCount: 5, wantMore: true, wantRequests: 2},
-		{name: "identical lines at one instant all survive", stored: dupes, limit: 500, batch: 4, wantCount: len(dupes)},
-		{name: "a batch that is all one instant is skipped past, not reread", stored: burst, limit: 500, batch: 4, wantCount: len(burst) - 5, wantSkipped: pageLogsBase.Add(5), want: slices.Concat(burst[:3], burst[3:5], burst[3:5], burst[12:])},
+		{name: "one page reads a window that fits", server: pagedServer{stored: stored}, limit: 100, page: 50, wantEntries: stored, wantAsked: []int{50}},
+		{name: "pages follow the cursor and the last asks only for what's left", server: pagedServer{stored: stored}, limit: 22, page: 10, wantEntries: stored[3:], wantOutcome: logsCapped, wantAsked: []int{10, 10, 2}},
+		{name: "the window running out ends paging", server: pagedServer{stored: stored}, limit: 100, page: 10, wantEntries: stored, wantAsked: []int{10, 10, 10}},
+		{name: "skipped instants are reported", server: pagedServer{stored: stored, skippedAt: "t00010"}, limit: 100, page: 50, wantEntries: stored, wantAsked: []int{50}, wantSkipped: []string{"t00010"}},
+		{name: "a truncated fallback can't page", server: pagedServer{stored: stored, kubernetes: true}, limit: 100, page: 5, wantEntries: stored[20:], wantOutcome: logsSourceCannotPage, wantAsked: []int{5}, wantK8s: true},
+		{name: "a whole fallback log has nothing older", server: pagedServer{stored: stored[:5], kubernetes: true}, limit: 100, page: 10, wantEntries: stored[:5], wantAsked: []int{10}, wantK8s: true},
+		{name: "a truncated fallback at the limit is capped", server: pagedServer{stored: stored, kubernetes: true}, limit: 5, page: 10, wantEntries: stored[20:], wantOutcome: logsCapped, wantAsked: []int{5}, wantK8s: true},
+		{name: "a cursor that doesn't move stops paging with an error", server: pagedServer{stored: stored, stuck: true}, limit: 100, page: 10, wantEntries: stored[5:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErrStall: true},
+		{name: "a failure after the first page keeps the lines read", server: pagedServer{stored: stored, failOn: 2}, limit: 100, page: 10, wantEntries: stored[15:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErr: errPagedServer},
+		{name: "a failure on the first page reads nothing", server: pagedServer{stored: stored, failOn: 1}, limit: 100, page: 10, wantOutcome: logsCapped, wantAsked: []int{10}, wantErr: errPagedServer},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			requests := 0
-			fetch := fakeLoki(tc.stored, rand.New(rand.NewPCG(1, 2)), &requests)
-			if tc.cap != 0 {
-				uncapped := fetch
-				fetch = func(until time.Time, n int) ([]logEntry, error) { return uncapped(until, min(n, tc.cap)) }
+			res, err := readLogs(tc.server.fetch, logWindow{}, tc.limit, tc.page)
+			switch {
+			case tc.wantErrStall:
+				require.EqualError(t, err, errLogsPagingStalled().Error())
+			case tc.wantErr != nil:
+				require.ErrorIs(t, err, tc.wantErr)
+			default:
+				require.NoError(t, err)
 			}
-			res, err := pageLogs(fetch, time.Time{}, tc.limit, tc.batch)
-			require.NoError(t, err)
-			want := tc.want
-			if want == nil {
-				want = tc.stored[len(tc.stored)-len(res.Entries):]
-			}
-			assert.Equal(t, timestamps(want), timestamps(res.Entries), "newest lines, oldest first")
-			assert.Len(t, res.Entries, tc.wantCount)
-			assert.Equal(t, tc.wantMore, res.More)
-			assert.True(t, tc.wantSkipped.Equal(res.Skipped), "skipped %s", res.Skipped)
-			assert.False(t, res.UntilIgnored)
-			if tc.wantRequests != 0 {
-				assert.Equal(t, tc.wantRequests, requests)
-			}
-			if tc.want == nil {
-				assert.ElementsMatch(t, want, res.Entries, "every line once, even when the cut splits an instant's lines")
-			}
+			assert.Equal(t, tc.wantEntries, res.Entries, "the newest lines, oldest first")
+			assert.Equal(t, tc.wantOutcome, res.Outcome)
+			assert.Equal(t, tc.wantAsked, tc.server.asked, "lines asked for per request")
+			assert.Equal(t, tc.wantSkipped, res.Skipped)
+			assert.Equal(t, tc.wantK8s, res.Kubernetes)
 		})
 	}
 }
 
-// TestPageLogs_MatchesOneLargeRead checks random logs with heavy ties against a
-// single read of the same size, for many seeds.
-func TestPageLogs_MatchesOneLargeRead(t *testing.T) {
-	for seed := range uint64(200) {
-		rng := rand.New(rand.NewPCG(seed, 7))
-		offsets := make([]int, 50+rng.IntN(200))
-		for i := range offsets {
-			offsets[i] = rng.IntN(len(offsets) / 3)
-		}
-		slices.Sort(offsets)
-		stored := logsAt(offsets...)
-		limit, batch := 1+rng.IntN(len(stored)+20), 8+rng.IntN(20)
-		requests := 0
-		res, err := pageLogs(fakeLoki(stored, rng, &requests), time.Time{}, limit, batch)
-		require.NoError(t, err)
-		if !res.Skipped.IsZero() {
-			continue // more ties at one instant than a batch holds; covered above
-		}
-		want := stored[max(0, len(stored)-limit):]
-		assert.Equal(t, timestamps(want), timestamps(res.Entries), "seed %d", seed)
-		if limit < len(stored) {
-			assert.True(t, res.More, "seed %d: lines beyond the limit exist", seed)
-		}
-		if limit > len(stored) {
-			assert.ElementsMatch(t, want, res.Entries, "seed %d", seed)
-			assert.False(t, res.More, "seed %d", seed)
-		}
-	}
-}
-
-// TestPageLogs_RecoversLokisInexactEdge checks the overlap against a server that
-// leaves out lines near the oldest end of each truncated reply, as prod Loki does.
-func TestPageLogs_RecoversLokisInexactEdge(t *testing.T) {
-	for seed := range uint64(200) {
-		rng := rand.New(rand.NewPCG(seed, 11))
-		offsets := make([]int, 300+rng.IntN(300))
-		for i := range offsets {
-			offsets[i] = rng.IntN(len(offsets) * 2)
-		}
-		slices.Sort(offsets)
-		stored := logsAt(offsets...)
-		batch := 60 + rng.IntN(60)
-		drop := 1 + rng.IntN(2)
-		limit := 1 + rng.IntN(len(stored)+20)
-		requests := 0
-		res, err := pageLogs(inexactLoki(stored, rng, &requests, drop, batch/10-2*drop), time.Time{}, limit, batch)
-		require.NoError(t, err)
-		want := stored[max(0, len(stored)-limit):]
-		assert.Equal(t, timestamps(want), timestamps(res.Entries), "seed %d", seed)
-		if limit >= len(stored) {
-			assert.ElementsMatch(t, want, res.Entries, "seed %d", seed)
-		}
-	}
-}
-
-func TestPageLogs_MovesPastAnInstantThatFillsAllButTheOverlap(t *testing.T) {
-	offsets := []int{0, 1, 2, 3, 4, 5}
-	for range 19 {
-		offsets = append(offsets, 10)
-	}
-	for ns := 11; ns <= 20; ns++ {
-		offsets = append(offsets, ns)
-	}
-	stored := logsAt(offsets...)
+func TestReadLogs_StopsPastAPageCeiling(t *testing.T) {
 	requests := 0
-	loki := fakeLoki(stored, rand.New(rand.NewPCG(3, 4)), &requests)
-	fetch := func(until time.Time, n int) ([]logEntry, error) {
-		require.Less(t, requests, 30, "paging must move back each request, not repeat one")
-		return loki(until, n)
-	}
-	res, err := pageLogs(fetch, time.Time{}, 500, 20)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, stored, res.Entries, "every line once, including all 19 at the crowded instant")
-	assert.False(t, res.More)
-}
-
-// TestPageLogs_CrowdedInstants checks, over many seeds, an instant holding
-// between a batch less the overlap and a full batch of lines, which the
-// randomized tests above never build.
-func TestPageLogs_CrowdedInstants(t *testing.T) {
-	for seed := range uint64(200) {
-		rng := rand.New(rand.NewPCG(seed, 13))
-		batch := 20 + rng.IntN(40)
-		overlap := batch / 10
-		var offsets []int
-		for range 20 + rng.IntN(100) {
-			offsets = append(offsets, rng.IntN(1000))
-		}
-		at := rng.IntN(1000)
-		for range batch - overlap + rng.IntN(overlap) {
-			offsets = append(offsets, at)
-		}
-		slices.Sort(offsets)
-		stored := logsAt(offsets...)
-		requests := 0
-		loki := fakeLoki(stored, rng, &requests)
-		fetch := func(until time.Time, n int) ([]logEntry, error) {
-			require.Less(t, requests, 200, "seed %d: paging must move back each request", seed)
-			return loki(until, n)
-		}
-		res, err := pageLogs(fetch, time.Time{}, len(stored)+50, batch)
-		require.NoError(t, err, "seed %d", seed)
-		assert.ElementsMatch(t, stored, res.Entries, "seed %d", seed)
-	}
-}
-
-func TestPageLogs_FallbackIgnoringUntilStops(t *testing.T) {
-	newest := logsAt(10, 11, 12, 13)
-	requests := 0
-	ignoresUntil := func(time.Time, int) ([]logEntry, error) {
+	res, err := readLogs(func(string, int) (logsReply, error) {
 		requests++
-		return newest, nil
-	}
-	res, err := pageLogs(ignoresUntil, time.Time{}, 100, 4)
-	require.NoError(t, err)
-	assert.Equal(t, newest, res.Entries, "the first batch prints; the repeat is dropped")
-	assert.True(t, res.UntilIgnored)
-	assert.True(t, res.More)
-	assert.Equal(t, 2, requests)
-
-	whole := logsAt(10, 11, 12)
-	res, err = pageLogs(func(time.Time, int) ([]logEntry, error) { return whole, nil }, time.Time{}, 100, 4)
-	require.NoError(t, err)
-	assert.Equal(t, whole, res.Entries)
-	assert.True(t, res.UntilIgnored, "the confirming request after a short batch meets the fallback")
-	assert.False(t, res.More, "a short first batch was the whole log, so nothing older is missing")
-
-	res, err = pageLogs(ignoresUntil, pageLogsBase.Add(13), 5, 100)
-	require.NoError(t, err)
-	assert.True(t, res.UntilIgnored, "a line at until is past Loki's exclusive end, so the fallback answered the only request")
-
-	res, err = pageLogs(ignoresUntil, pageLogsBase, 100, 10)
-	require.NoError(t, err)
-	assert.Equal(t, newest, res.Entries)
-	assert.True(t, res.UntilIgnored, "lines past a user's --until")
+		return logsReply{HasMore: true, NextCursor: strconv.Itoa(requests)}, nil
+	}, logWindow{}, 10, 5)
+	require.EqualError(t, err, errLogsPagingStalled().Error(), "empty pages with a moving cursor end at the ceiling")
+	assert.Equal(t, 10/5+logsPageSlack, requests)
+	assert.Empty(t, res.Entries)
 }
 
-func TestPageLogs_FailureKeepsTheLinesAlreadyRead(t *testing.T) {
-	stored := logsAt(seqOffsets(30)...)
-	boom := errors.New("server returned status 502")
+func TestReadLogs_AnOlderServersReplyIsJudgedAfterTheWindowFilter(t *testing.T) {
+	w := logWindow{Start: time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC), End: time.Date(2026, 1, 2, 16, 0, 0, 0, time.UTC)}
+	outside := []logEntry{{Timestamp: "2026-01-02T17:00:00Z", Message: "after"}, {Timestamp: "2026-01-02T17:00:01Z", Message: "after"}}
+	inside := []logEntry{{Timestamp: "2026-01-02T15:30:00Z", Message: "in"}, {Timestamp: "2026-01-02T15:31:00Z", Message: "in"}}
 	cases := []struct {
-		name     string
-		failOn   int
-		wantRead []logEntry
+		name        string
+		served      []logEntry
+		limit       int
+		wantEntries []logEntry
+		wantOutcome logsOutcome
 	}{
-		{name: "a later batch's failure returns the earlier batches, less the inexact overlap", failOn: 2, wantRead: stored[12:]},
-		{name: "a first batch's failure returns nothing", failOn: 1},
+		{name: "a full reply outside the window leaves nothing and can't page", served: outside, limit: 10, wantOutcome: logsServerCannotPage},
+		{name: "a full reply partly outside the window can't page", served: append(slices.Clone(inside), outside...), limit: 10, wantEntries: inside, wantOutcome: logsServerCannotPage},
+		{name: "a full reply inside the window at the limit is capped", served: inside, limit: 2, wantEntries: inside, wantOutcome: logsCapped},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			requests := 0
-			loki := fakeLoki(stored, rand.New(rand.NewPCG(5, 6)), &requests)
-			fetch := func(until time.Time, n int) ([]logEntry, error) {
-				if requests+1 == tc.failOn {
-					return nil, boom
-				}
-				return loki(until, n)
-			}
-			res, err := pageLogs(fetch, time.Time{}, 100, 20)
-			require.ErrorIs(t, err, boom)
-			assert.ElementsMatch(t, tc.wantRead, res.Entries)
-			assert.Equal(t, tc.wantRead != nil, res.More, "lines read before a failure say more may exist")
+			res, err := readLogs(func(string, int) (logsReply, error) { return logsReply{Entries: tc.served, Legacy: true}, nil }, w, tc.limit, 2)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantEntries, res.Entries)
+			assert.Equal(t, tc.wantOutcome, res.Outcome)
 		})
 	}
 }
 
-func seqOffsets(n int) []int {
-	offsets := make([]int, n)
-	for i := range offsets {
-		offsets[i] = i
+func TestInWindow(t *testing.T) {
+	start := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	entries := []logEntry{
+		{Timestamp: "2026-01-02T14:59:59.999999999Z", Message: "before"},
+		{Timestamp: "2026-01-02T15:00:00Z", Message: "at start"},
+		{Timestamp: "2026-01-02T16:00:00+01:00", Message: "at start, in another zone"},
+		{Timestamp: "2026-01-02T15:30:00Z", Message: "inside"},
+		{Timestamp: "2026-01-02T16:00:00Z", Message: "at end"},
+		{Timestamp: "", Message: "no time"},
 	}
-	return offsets
+	messages := func(es []logEntry) []string {
+		var out []string
+		for _, e := range es {
+			out = append(out, e.Message)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"at start", "at start, in another zone", "inside", "no time"}, messages(inWindow(entries, logWindow{Start: start, End: start.Add(time.Hour)})), "the start is in, the end is out")
+	assert.Equal(t, []string{"at start", "at start, in another zone", "inside", "at end", "no time"}, messages(inWindow(entries, logWindow{Start: start})), "no end reads to now")
 }
 
-func TestPageLogs_StopsWithoutTimestamps(t *testing.T) {
-	noTimes := []logEntry{{Message: "a"}, {Message: "b"}}
-	requests := 0
-	res, err := pageLogs(func(time.Time, int) ([]logEntry, error) { requests++; return noTimes, nil }, time.Time{}, 100, 2)
-	require.NoError(t, err)
-	assert.Equal(t, noTimes, res.Entries)
-	assert.True(t, res.More, "a full batch with no times can't be paged")
-	assert.Equal(t, 1, requests)
+func TestReadLogs_AnOlderServerIsReadOnce(t *testing.T) {
+	cases := []struct {
+		name        string
+		served      []logEntry
+		limit       int
+		wantEntries []logEntry
+		wantOutcome logsOutcome
+	}{
+		{name: "a reply under the request is the whole window", served: entriesN(3), limit: 10, wantEntries: entriesN(3)},
+		{name: "a full reply under the limit can't page", served: entriesN(4), limit: 10, wantEntries: entriesN(4), wantOutcome: logsServerCannotPage},
+		{name: "a full reply at the limit is capped", served: entriesN(4), limit: 4, wantEntries: entriesN(4), wantOutcome: logsCapped},
+		{name: "a reply past the limit is trimmed to the newest", served: entriesN(12), limit: 10, wantEntries: entriesN(12)[2:], wantOutcome: logsCapped},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			res, err := readLogs(func(string, int) (logsReply, error) {
+				requests++
+				return logsReply{Entries: tc.served, Legacy: true}, nil
+			}, logWindow{}, tc.limit, 4)
+			require.NoError(t, err)
+			assert.Equal(t, 1, requests, "a server that can't page is asked once")
+			assert.Equal(t, tc.wantEntries, res.Entries)
+			assert.Equal(t, tc.wantOutcome, res.Outcome)
+		})
+	}
+}
 
-	res, err = pageLogs(func(time.Time, int) ([]logEntry, error) { return noTimes, nil }, time.Time{}, 100, 4)
-	require.NoError(t, err)
-	assert.Equal(t, noTimes, res.Entries)
-	assert.False(t, res.More, "a short batch with no times was the whole window")
+func TestLogsNote(t *testing.T) {
+	w := logWindow{Start: time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC), Last: 2 * time.Hour}
+	cases := []struct {
+		name       string
+		outcome    logsOutcome
+		lines      int
+		kubernetes bool
+		atMax      bool
+		want       string
+	}{
+		{name: "a whole window with lines needs no note", outcome: logsWhole, lines: 3, want: ""},
+		{name: "an empty window names itself", outcome: logsWhole, want: msgNoLogsFound(w)},
+		{name: "an empty fallback window names the pod log", outcome: logsWhole, kubernetes: true, want: msgNoLogsInPodLog()},
+		{name: "a capped read suggests a higher limit", outcome: logsCapped, lines: 500, want: msgLogsCapped(500, w, false)},
+		{name: "a capped read at the cap suggests the window", outcome: logsCapped, lines: 4000, atMax: true, want: msgLogsCapped(4000, w, true)},
+		{name: "a fallback that can't page says so", outcome: logsSourceCannotPage, lines: 40, kubernetes: true, want: msgLogsCannotPage(40)},
+		{name: "an empty fallback that can't page names the pod log", outcome: logsSourceCannotPage, kubernetes: true, want: msgNoLogsInPodLog()},
+		{name: "an older server that can't page says so", outcome: logsServerCannotPage, lines: 4000, want: msgLogsServerCannotPage(4000)},
+		{name: "an older server with nothing in the window says both", outcome: logsServerCannotPage, want: msgNoLogsServerCannotPage()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, logsNote(tc.outcome, tc.lines, w, tc.kubernetes, tc.atMax))
+		})
+	}
+}
+
+func TestAgentLogsLimitCap(t *testing.T) {
+	assert.Equal(t, agentLogsMaxLines, agentLogsLimitCap())
+	t.Setenv(envvar.Via, "mcp")
+	assert.Equal(t, agentLogsPageLines, agentLogsLimitCap(), "under ast mcp, --limit stops at one page")
 }

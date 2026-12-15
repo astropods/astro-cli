@@ -145,16 +145,20 @@ func TestMsgMCPDescriptionWithDefault(t *testing.T) {
 }
 
 func TestLogsPagingMessages(t *testing.T) {
-	assert.Equal(t, "Showed the newest 5000 lines. This cluster does not store logs in Loki, so older lines can't be read.", msgLogsCannotPage(5000))
-	assert.Equal(t, "At least 5000 lines share the time 2026-01-02T15:00:00.5Z, so some lines from that instant may be missing.", msgLogsInstantSkipped(5000, time.Date(2026, 1, 2, 15, 0, 0, 500_000_000, time.UTC)))
+	assert.Equal(t, "Showed the newest 4000 lines. This cluster keeps only the pod's current log, so older lines can't be read.", msgLogsCannotPage(4000))
+	assert.Equal(t, "No logs found in the window. This cluster keeps only the pod's current log.", msgNoLogsInPodLog())
+	assert.Equal(t, "No logs found in the window among the newest lines this server returned. It can't page logs, so older lines can't be read.", msgNoLogsServerCannotPage())
+	assert.Equal(t, "How many of the newest lines to print. Through MCP, at most 4000.", msgMCPDescriptionWithMax("How many of the newest lines to print", 4000))
+	assert.Equal(t, "Showed the newest 5000 lines. This server can't page logs, so older lines can't be read.", msgLogsServerCannotPage(5000))
+	assert.Equal(t, "Some lines at 2026-01-02T15:00:00.5Z are missing: more lines share that instant than one read returns.", msgLogsInstantSkipped("2026-01-02T15:00:00.5Z"))
 	assert.EqualError(t, errLogsLimitOutOfRange(0, 50000), "--limit must be from 1 to 50000, got 0")
-	assert.EqualError(t, errLogsPagingStalled(time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)), "reading logs stopped moving back at 2026-01-02T15:00:00Z, so the CLI stopped; please report this")
+	assert.EqualError(t, errMCPInputAboveMax("limit", 5000), `input "limit" must be at most 5000`)
+	assert.EqualError(t, errLogsPagingStalled(), "the server's logs cursor stopped moving back, so the CLI stopped; please report this")
 	assert.EqualError(t, errLogsLimitWithTail(), "--limit cannot be used with --tail, which streams every new line")
 }
 
 func TestLogsUntilMessages(t *testing.T) {
 	until := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
-	assert.Equal(t, "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines.", msgLogsUntilIgnored())
 	assert.EqualError(t, errLogTimeInvalid("until", "yesterday"), `--until "yesterday" is neither a duration such as 2h or 7d nor an RFC3339 timestamp such as 2026-01-02T15:04:05Z`)
 	assert.EqualError(t, errLogsUntilNegative(-time.Hour), "--until must not be a negative duration, got -1h")
 	assert.EqualError(t, errLogsUntilWithTail(), "--until cannot be used with --tail, which streams from now")

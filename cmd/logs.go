@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,15 +23,6 @@ func (e *logEntry) parts() (ts, level, msg string) {
 	return e.Timestamp, level, e.Message
 }
 
-// decodeLogs decodes a JSON log response.
-func decodeLogs(body io.Reader) ([]logEntry, error) {
-	var entries []logEntry
-	if err := json.NewDecoder(body).Decode(&entries); err != nil {
-		return nil, fmt.Errorf("failed to decode logs: %w", err)
-	}
-	return entries, nil
-}
-
 // printLogs prints each entry as a formatted line.
 func printLogs(w io.Writer, entries []logEntry) {
 	for _, e := range entries {
@@ -43,173 +35,151 @@ func printLogs(w io.Writer, entries []logEntry) {
 	}
 }
 
-// logTimeSpan returns the earliest and latest timestamps that parse as RFC3339, or zeros if none does.
-func logTimeSpan(entries []logEntry) (oldest, latest time.Time) {
-	for _, e := range entries {
-		t, err := time.Parse(time.RFC3339, e.Timestamp)
-		if err != nil {
-			continue
-		}
-		if oldest.IsZero() || t.Before(oldest) {
-			oldest = t
-		}
-		if t.After(latest) {
-			latest = t
-		}
-	}
-	return oldest, latest
+// logsSourceKubernetes is the source a page names when the cluster's fallback answered.
+const logsSourceKubernetes = "kubernetes"
+
+// logsReply is the server's answer to one logs request with paged=true.
+type logsReply struct {
+	Entries    []logEntry `json:"entries"`
+	HasMore    bool       `json:"has_more"`
+	NextCursor string     `json:"next_cursor"`
+	// Source is "loki", or "kubernetes" for the fallback, which reads only the pod's current log.
+	Source string `json:"source"`
+	// Truncated is set when the source holds older lines in the window that it can't page to.
+	Truncated bool `json:"truncated"`
+	// SkippedAt are instants with more lines than one query returns, so some of their lines are missing.
+	SkippedAt []string `json:"skipped_at"`
+	// Legacy is set when the server answered with a bare array, as servers that predate paging do.
+	Legacy bool `json:"-"`
 }
 
-// logCut returns the time of the line k places above the oldest, or the oldest time when fewer lines parse.
-func logCut(entries []logEntry, k int) time.Time {
-	times := make([]time.Time, 0, len(entries))
-	for _, e := range entries {
-		if t, err := time.Parse(time.RFC3339, e.Timestamp); err == nil {
-			times = append(times, t)
+// decodeLogsReply reads a paged reply, or the bare array an older server sends instead.
+func decodeLogsReply(raw []byte) (logsReply, error) {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '[' {
+		var entries []logEntry
+		if err := json.Unmarshal(trimmed, &entries); err != nil {
+			return logsReply{}, fmt.Errorf("failed to decode logs: %w", err)
 		}
+		return logsReply{Entries: entries, Legacy: true}, nil
 	}
-	if len(times) == 0 {
-		return time.Time{}
+	var reply logsReply
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return logsReply{}, fmt.Errorf("failed to decode logs: %w", err)
 	}
-	slices.SortFunc(times, time.Time.Compare)
-	return times[min(k, len(times)-1)]
+	return reply, nil
 }
 
-// logFetch reads the newest n lines before until (now when zero), oldest first.
-type logFetch func(until time.Time, n int) ([]logEntry, error)
+// logsFetch reads up to n lines: the window's newest when cursor is empty, else the page cursor names.
+type logsFetch func(cursor string, n int) (logsReply, error)
 
-// logPages is what pageLogs read.
+// logsOutcome is how a read ended, which decides the note it prints.
+type logsOutcome int
+
+const (
+	// logsWhole read every line in the window.
+	logsWhole logsOutcome = iota
+	// logsCapped stopped at the limit with older lines left in the window.
+	logsCapped
+	// logsSourceCannotPage reached the cluster's fallback, whose pod log holds older lines it can't page to.
+	logsSourceCannotPage
+	// logsServerCannotPage filled the one reply of a server that predates paging.
+	logsServerCannotPage
+)
+
+// logPages is what readLogs read.
 type logPages struct {
 	// Entries are the newest lines in the window, oldest first.
 	Entries []logEntry
-	// More is set when the window may hold older lines than Entries.
-	More bool
-	// Skipped is an instant with at least a batch of lines, so some of its lines may be missing.
-	Skipped time.Time
-	// UntilIgnored is set when the server returned lines past until, which the Kubernetes fallback does.
-	UntilIgnored bool
+	Outcome logsOutcome
+	// Kubernetes is set when the cluster's fallback answered.
+	Kubernetes bool
+	// Skipped are instants the server could not read in full.
+	Skipped []string
 }
 
-// pageLogs reads the newest limit lines before until, at most batch lines per request.
-//
-// Loki's end is exclusive, so each request ends 1ns past the cut it chose and
-// the lines at that instant come back again; seen drops them. The step needs the
-// server's full nanosecond timestamps; astro-server writes Loki's own time as
-// RFC3339Nano.
-//
-// Loki's newest-n reply is not exact near its oldest line: on prod it left out up
-// to about a hundred of the true newest lines there and returned older ones in
-// their place. So each full batch drops its oldest overlap lines (a tenth of a
-// batch) and the next request reads them again, and a request asks for overlap
-// more lines than the limit needs. Every request asks for a full batch, so a batch
-// that is all one instant means the instant holds at least a batch of lines, not
-// that the limit was near. A short reply to a request for batch lines ends the
-// window only once a request adds nothing new, in case the server caps lower.
-func pageLogs(fetch logFetch, until time.Time, limit, batch int) (logPages, error) {
+// logsPageSlack is how many pages past limit/page a read may take, for short pages.
+const logsPageSlack = 8
+
+// readLogs reads the newest limit lines of window w, at most page lines per request, following
+// the server's cursor. On an error after the first page, it returns the lines it read with the error.
+func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 	var res logPages
 	var pages [][]logEntry
-	// seen counts the lines at the boundary instant already kept, by content.
-	seen := map[logEntry]int{}
-	overlap := batch / 10
-	n := min(limit+overlap, batch)
-	total := 0
-	// held is the previous batch's oldest lines, which the next batch reads again.
-	var held []logEntry
-	var prevUntil time.Time
-	// prevFull is whether the previous batch was full, so older lines may remain.
-	prevFull := false
-	// partial returns the lines read so far with err, for a failure after the first batch.
-	// held is left out: it is Loki's inexact edge, which only the failed request would have fixed.
-	partial := func(err error) (logPages, error) {
-		if len(pages) == 0 {
-			return logPages{}, err
+	total, cursor := 0, ""
+	finish := func(outcome logsOutcome, err error) (logPages, error) {
+		slices.Reverse(pages)
+		res.Entries, res.Outcome = slices.Concat(pages...), outcome
+		if extra := len(res.Entries) - limit; extra > 0 {
+			res.Entries, res.Outcome = res.Entries[extra:], logsCapped
 		}
-		res.More = true
-		return finishLogPages(res, pages, limit), err
+		return res, err
 	}
-	for requests := 0; ; requests++ {
-		if requests > 0 && !prevUntil.IsZero() && !until.Before(prevUntil) {
-			return partial(errLogsPagingStalled(until))
-		}
-		prevUntil = until
-		entries, err := fetch(until, n)
+	maxPages := limit/page + logsPageSlack
+	for requests := 1; ; requests++ {
+		n := min(limit-total, page)
+		reply, err := fetch(cursor, n)
 		if err != nil {
-			return partial(err)
+			return finish(logsCapped, err)
 		}
-		oldest, latest := logTimeSpan(entries)
-		// Loki's end is exclusive, so a line at or after until came from the Kubernetes fallback.
-		if !until.IsZero() && !latest.Before(until) {
-			res.UntilIgnored = true
-			if len(pages) == 0 {
-				pages = append(pages, entries)
-			} else {
-				pages = append(pages, held)
-				res.More = prevFull
-			}
-			break
+		entries := reply.Entries
+		if reply.Legacy {
+			entries = inWindow(entries, w)
 		}
-		full := len(entries) == n
-		prevFull = full
-		cut := oldest
-		if full {
-			cut = logCut(entries, overlap)
+		pages = append(pages, entries)
+		total += len(entries)
+		res.Kubernetes = reply.Source == logsSourceKubernetes
+		res.Skipped = append(res.Skipped, reply.SkippedAt...)
+		full := len(reply.Entries) >= n
+		switch {
+		case reply.Legacy && full && total < limit:
+			return finish(logsServerCannotPage, nil)
+		case reply.Legacy && full:
+			return finish(logsCapped, nil)
+		case reply.Legacy:
+			return finish(logsWhole, nil)
+		case reply.Truncated && total < limit:
+			return finish(logsSourceCannotPage, nil)
+		case !reply.HasMore && !reply.Truncated:
+			return finish(logsWhole, nil)
+		case total >= limit:
+			return finish(logsCapped, nil)
+		case reply.NextCursor == "" || reply.NextCursor == cursor || requests >= maxPages:
+			return finish(logsCapped, errLogsPagingStalled())
 		}
-		fresh := make([]logEntry, 0, len(entries))
-		held = nil
-		for _, e := range entries {
-			if seen[e] > 0 {
-				seen[e]--
-				continue
-			}
-			if t, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && t.Before(cut) {
-				held = append(held, e)
-				continue
-			}
-			fresh = append(fresh, e)
-		}
-		pages = append(pages, fresh)
-		total += len(fresh)
-		if !full && (n < batch || len(fresh) == 0) {
-			break
-		}
-		if total >= limit || oldest.IsZero() {
-			pages = append(pages, held)
-			res.More = full || total >= limit
-			break
-		}
-		if oldest.Equal(latest) {
-			// The whole batch is one instant: skip the rest of it rather than read this batch forever.
-			if full {
-				res.Skipped = oldest
-			}
-			until = oldest
-			clear(seen)
-			continue
-		}
-		clear(seen)
-		if cut.Equal(latest) {
-			// Older lines came back too, so this batch holds every line at cut.
-			until = cut
-			continue
-		}
-		for _, e := range entries {
-			if t, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && t.Equal(cut) {
-				seen[e]++
-			}
-		}
-		until = cut.Add(time.Nanosecond)
+		cursor = reply.NextCursor
 	}
-	return finishLogPages(res, pages, limit), nil
 }
 
-// finishLogPages joins pages, which run newest first, into oldest-first Entries trimmed to limit.
-func finishLogPages(res logPages, pages [][]logEntry, limit int) logPages {
-	pages = slices.Clone(pages)
-	slices.Reverse(pages)
-	res.Entries = slices.Concat(pages...)
-	if extra := len(res.Entries) - limit; extra > 0 {
-		res.Entries = res.Entries[extra:]
-		res.More = true
+// logsNote is the one stderr note for a read that ended with outcome and printed lines lines, or "" for none.
+func logsNote(outcome logsOutcome, lines int, w logWindow, kubernetes, atMax bool) string {
+	switch {
+	case outcome == logsCapped:
+		return msgLogsCapped(lines, w, atMax)
+	case outcome == logsServerCannotPage && lines == 0:
+		return msgNoLogsServerCannotPage()
+	case outcome == logsServerCannotPage:
+		return msgLogsServerCannotPage(lines)
+	case outcome == logsSourceCannotPage && lines > 0:
+		return msgLogsCannotPage(lines)
+	case lines > 0:
+		return ""
+	case kubernetes || outcome == logsSourceCannotPage:
+		return msgNoLogsInPodLog()
+	default:
+		return msgNoLogsFound(w)
 	}
-	return res
+}
+
+// inWindow drops entries outside w, for an older server whose fallback ignores the window.
+// An entry whose timestamp doesn't parse stays.
+func inWindow(entries []logEntry, w logWindow) []logEntry {
+	kept := entries[:0:0]
+	for _, e := range entries {
+		t, err := time.Parse(time.RFC3339, e.Timestamp)
+		if err == nil && (t.Before(w.Start) || !w.End.IsZero() && !t.Before(w.End)) {
+			continue
+		}
+		kept = append(kept, e)
+	}
+	return kept
 }

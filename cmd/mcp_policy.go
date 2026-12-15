@@ -17,6 +17,8 @@ type mcpPolicy struct {
 	args         string
 	timeout      time.Duration
 	excludeFlags []string
+	// maxInts caps integer flags below what the CLI allows.
+	maxInts map[string]int
 }
 
 const (
@@ -36,7 +38,7 @@ var mcpPolicies = map[string]mcpPolicy{
 	"agent get":                 {class: mcpRead},
 	"agent history":             {class: mcpRead},
 	"agent list":                {class: mcpRead},
-	"agent logs":                {class: mcpRead, excludeFlags: []string{"tail"}},
+	"agent logs":                {class: mcpRead, excludeFlags: []string{"tail"}, maxInts: map[string]int{"limit": agentLogsMCPLimit}},
 	"agent network":             {class: mcpRead},
 	"agent trace":               {class: mcpRead},
 	"agent usage":               {class: mcpRead},

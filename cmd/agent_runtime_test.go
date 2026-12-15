@@ -202,7 +202,7 @@ func TestAgentLogsWarnsWhenContainerRestarts(t *testing.T) {
 				if strings.Contains(r.URL.Path, "/logs") {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusOK)
-					_, _ = w.Write([]byte(logsBody))
+					_, _ = w.Write([]byte(`{"entries":` + logsBody + `,"has_more":false,"source":"loki"}`))
 					return
 				}
 				runtimeTestHandler(list, detail, nil, tc.runtime, nil, nil).ServeHTTP(w, r)

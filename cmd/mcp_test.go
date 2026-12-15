@@ -649,3 +649,18 @@ func TestMCPPoliciesClassTheAgentOpsCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPAgentLogsCapsLimitAtOnePage(t *testing.T) {
+	tool, err := buildMCPTool(agentLogsCmd, mcpPolicies["agent logs"])
+	require.NoError(t, err)
+	limit := mcpSchema(t, tool).Properties["limit"]
+	require.NotNil(t, limit)
+	require.NotNil(t, limit.Maximum, "the schema tells clients the cap")
+	assert.InDelta(t, float64(agentLogsPageLines), *limit.Maximum, 0)
+	assert.Equal(t, msgMCPDescriptionWithMax(agentLogsCmd.Flags().Lookup("limit").Usage, agentLogsPageLines), limit.Description, "the description states the cap the schema enforces")
+
+	_, _, err = tool.argv(map[string]any{"name": "my-agent", "limit": float64(agentLogsPageLines)})
+	require.NoError(t, err, "one page is allowed")
+	_, _, err = tool.argv(map[string]any{"name": "my-agent", "limit": float64(agentLogsPageLines + 1)})
+	require.EqualError(t, err, errMCPInputAboveMax("limit", agentLogsPageLines).Error(), "a tool result stays one page")
+}
