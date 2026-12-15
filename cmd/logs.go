@@ -135,13 +135,13 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 			empty = 0
 		}
 		switch {
-		case reply.Legacy && full && total < limit:
+		case reply.Legacy && full && (total < limit || n == page):
 			return finish(logsServerCannotPage, nil)
 		case reply.Legacy && full:
 			return finish(logsCapped, nil)
 		case reply.Legacy:
 			return finish(logsWhole, nil)
-		case reply.Truncated && total < limit:
+		case reply.Truncated && (total < limit || n == page):
 			return finish(logsSourceCannotPage, nil)
 		case !reply.HasMore && !reply.Truncated:
 			return finish(logsWhole, nil)

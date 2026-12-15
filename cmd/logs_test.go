@@ -138,6 +138,7 @@ func TestReadLogs(t *testing.T) {
 		{name: "a truncated fallback can't page", server: pagedServer{stored: stored, kubernetes: true}, limit: 100, page: 5, wantEntries: stored[20:], wantOutcome: logsSourceCannotPage, wantAsked: []int{5}, wantK8s: true},
 		{name: "a whole fallback log has nothing older", server: pagedServer{stored: stored[:5], kubernetes: true}, limit: 100, page: 10, wantEntries: stored[:5], wantAsked: []int{10}, wantK8s: true},
 		{name: "a truncated fallback at the limit is capped", server: pagedServer{stored: stored, kubernetes: true}, limit: 5, page: 10, wantEntries: stored[20:], wantOutcome: logsCapped, wantAsked: []int{5}, wantK8s: true},
+		{name: "a truncated fallback that fills a page at the limit can't page", server: pagedServer{stored: stored, kubernetes: true}, limit: 5, page: 5, wantEntries: stored[20:], wantOutcome: logsSourceCannotPage, wantAsked: []int{5}, wantK8s: true},
 		{name: "a cursor that doesn't move stops paging with an error", server: pagedServer{stored: stored, stuck: true}, limit: 100, page: 10, wantEntries: stored[5:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErrStall: true},
 		{name: "a failure after the first page keeps the lines read", server: pagedServer{stored: stored, failOn: 2}, limit: 100, page: 10, wantEntries: stored[15:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErr: errPagedServer},
 		{name: "a failure on the first page reads nothing", server: pagedServer{stored: stored, failOn: 1}, limit: 100, page: 10, wantOutcome: logsCapped, wantAsked: []int{10}, wantErr: errPagedServer},
@@ -198,7 +199,7 @@ func TestReadLogs_AnOlderServersReplyIsJudgedAfterTheWindowFilter(t *testing.T) 
 	}{
 		{name: "a full reply outside the window leaves nothing and can't page", served: outside, limit: 10, wantOutcome: logsServerCannotPage},
 		{name: "a full reply partly outside the window can't page", served: append(slices.Clone(inside), outside...), limit: 10, wantEntries: inside, wantOutcome: logsServerCannotPage},
-		{name: "a full reply inside the window at the limit is capped", served: inside, limit: 2, wantEntries: inside, wantOutcome: logsCapped},
+		{name: "a full page inside the window at the limit can't page", served: inside, limit: 2, wantEntries: inside, wantOutcome: logsServerCannotPage},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -241,7 +242,8 @@ func TestReadLogs_AnOlderServerIsReadOnce(t *testing.T) {
 	}{
 		{name: "a reply under the request is the whole window", served: entriesN(3), limit: 10, wantEntries: entriesN(3)},
 		{name: "a full reply under the limit can't page", served: entriesN(4), limit: 10, wantEntries: entriesN(4), wantOutcome: logsServerCannotPage},
-		{name: "a full reply at the limit is capped", served: entriesN(4), limit: 4, wantEntries: entriesN(4), wantOutcome: logsCapped},
+		{name: "a full reply at a limit under a page is capped", served: entriesN(3), limit: 3, wantEntries: entriesN(3), wantOutcome: logsCapped},
+		{name: "a full page at the limit can't page, since a higher limit asks for the same page", served: entriesN(4), limit: 4, wantEntries: entriesN(4), wantOutcome: logsServerCannotPage},
 		{name: "a reply past the limit is trimmed to the newest", served: entriesN(12), limit: 10, wantEntries: entriesN(12)[2:], wantOutcome: logsCapped},
 	}
 	for _, tc := range cases {

@@ -712,8 +712,8 @@ func runAgentLogs(cmd *cobra.Command, args []string) error {
 		}
 	}
 	limit, _ := cmd.Flags().GetInt("limit")
-	if limit <= 0 || limit > agentLogsMaxLines {
-		return errLogsLimitOutOfRange(limit, agentLogsMaxLines)
+	if maxLines := agentLogsLimitCap(); limit <= 0 || limit > maxLines {
+		return errLogsLimitOutOfRange(limit, maxLines)
 	}
 	window, err := resolveLogWindow(cmd.Flags().Lookup("since").Value.(*logTimeFlag), cmd.Flags().Lookup("until").Value.(*logTimeFlag), sinceSet, untilSet, time.Now())
 	if err != nil {

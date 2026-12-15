@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/astropods/astro-cli/internal/envvar"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -685,7 +686,9 @@ func TestAgentLogs(t *testing.T) {
 		// logsSource is the paged reply's source; the server wraps logsBody, a JSON array, in a page.
 		logsSource string
 		// legacyServer answers with logsBody as is, as a server that predates paging does.
-		legacyServer   bool
+		legacyServer bool
+		// via is ASTRO_VIA for the run, as ast mcp sets it.
+		via            string
 		wantErr        bool
 		wantErrText    string
 		wantNoRequests bool
@@ -722,6 +725,7 @@ func TestAgentLogs(t *testing.T) {
 		{name: "--limit cannot be combined with --tail", tail: true, limit: "100", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: ssePayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitWithTail().Error()},
 		{name: "--limit rejects zero", limit: "0", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitOutOfRange(0, agentLogsMaxLines).Error()},
 		{name: "--limit rejects more than the most it holds", limit: "50001", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitOutOfRange(50001, agentLogsMaxLines).Error()},
+		{name: "--limit under ast mcp stops at one page", via: "mcp", limit: strconv.Itoa(agentLogsPageLines + 1), listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsLimitOutOfRange(agentLogsPageLines+1, agentLogsPageLines).Error()},
 		{name: "--until with no logs names the window's ends", since: sinceStamp, until: untilStamp, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: `[]`, wantSince: sinceTime, wantUntil: untilTime, wantNoOut: true, wantErrOut: msgNoLogsFound(logWindow{Start: sinceTime, End: untilTime}) + "\n", wantWorkload: "my-agent-agent"},
 		{name: "an older server's lines outside the window are dropped", since: sinceStamp, until: untilStamp, legacyServer: true, listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: fallbackPagePayload, wantSince: sinceTime, wantUntil: untilTime, wantNoOut: true, wantErrOut: msgNoLogsServerCannotPage() + "\n", wantWorkload: "my-agent-agent"},
 		{name: "--until rejects a negative duration", until: "-1h", listStatus: http.StatusOK, logsStatus: http.StatusOK, logsBody: logsPayload, wantErr: true, wantNoRequests: true, wantErrText: errLogsUntilNegative(-time.Hour).Error()},
@@ -777,6 +781,9 @@ func TestAgentLogs(t *testing.T) {
 				}
 			})
 			setupAgentTest(t, handler)
+			if tc.via != "" {
+				t.Setenv(envvar.Via, tc.via)
+			}
 
 			if tc.workload != "" {
 				require.NoError(t, agentLogsCmd.Flags().Set("workload", tc.workload))
