@@ -2369,8 +2369,8 @@ func msgNoLogsInPodLog() string {
 	return "No logs found in the window. This cluster keeps only the pod's current log."
 }
 
-func msgMCPDescriptionWithMax(usage string, maxValue int) string {
-	return fmt.Sprintf("%s. Through MCP, at most %d.", strings.TrimSuffix(usage, "."), maxValue)
+func msgLogsLimitUsage(maxLines int) string {
+	return fmt.Sprintf("How many of the newest lines to print, up to %d", maxLines)
 }
 
 func msgLogsCannotPage(lines int) string {
@@ -2395,6 +2395,10 @@ func msgMCPDescriptionWithDefault(usage, def string) string {
 
 func errLogsStoppedEarly(lines int, err error) error {
 	return fmt.Errorf("stopped after the newest %d lines, so older lines in the window are missing: %w", lines, err)
+}
+
+func errLogsNoProgress(pages int) error {
+	return fmt.Errorf("the server returned %d pages of logs in a row with no lines, so the CLI stopped; please report this", pages)
 }
 
 func errLogsPagingStalled() error {

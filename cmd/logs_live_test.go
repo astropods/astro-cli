@@ -79,12 +79,22 @@ func TestLiveLogsPaging(t *testing.T) {
 	}
 	read(since, until)
 
-	var walked []logEntry
-	var pages [][]logEntry
-	var queries, scanned []int
-	var latencies []time.Duration
-	cursor := ""
-	for {
+	// pageStat is one page of the walk and what its headers measured, or -1 when a header is missing.
+	type pageStat struct {
+		entries          []logEntry
+		queries, scanned int
+		latency          time.Duration
+	}
+	header := func(h http.Header, name string) int {
+		n, err := strconv.Atoi(h.Get(name))
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	var stats []pageStat
+	cursor, ended := "", false
+	for range 10_000 {
 		q := url.Values{"paged": {"true"}, "tailLines": {strconv.Itoa(page)}}
 		if cursor == "" {
 			q.Set("since", formatLogTime(since))
@@ -93,25 +103,25 @@ func TestLiveLogsPaging(t *testing.T) {
 			q.Set("cursor", cursor)
 		}
 		start := time.Now()
-		raw, header := get(q)
-		latencies = append(latencies, time.Since(start))
+		raw, h := get(q)
+		latency := time.Since(start)
 		reply, err := decodeLogsReply(raw)
 		require.NoError(t, err)
 		require.False(t, reply.Legacy, "the server answered with a bare array, so it predates paging")
 		require.Empty(t, reply.SkippedAt, "an instant was too crowded to read, so the walk can't be exact")
-		pages = append(pages, reply.Entries)
-		if n, err := strconv.Atoi(header.Get("X-Astro-Logs-Queries")); err == nil {
-			queries = append(queries, n)
-			s, _ := strconv.Atoi(header.Get("X-Astro-Logs-Scanned"))
-			scanned = append(scanned, s)
-		}
+		stats = append(stats, pageStat{entries: reply.Entries, queries: header(h, "X-Astro-Logs-Queries"), scanned: header(h, "X-Astro-Logs-Scanned"), latency: latency})
 		if !reply.HasMore {
+			ended = true
 			break
 		}
+		require.NotEqual(t, cursor, reply.NextCursor, "C6: each page moves the cursor")
 		cursor = reply.NextCursor
 	}
-	slices.Reverse(pages)
-	walked = slices.Concat(pages...)
+	require.True(t, ended, "the walk didn't end within 10,000 pages")
+	var walked []logEntry
+	for i := len(stats) - 1; i >= 0; i-- {
+		walked = append(walked, stats[i].entries...)
+	}
 
 	count := func(es []logEntry) map[logEntry]int {
 		c := map[logEntry]int{}
@@ -121,17 +131,24 @@ func TestLiveLogsPaging(t *testing.T) {
 		return c
 	}
 	require.Equal(t, count(reference), count(walked), "C1: the walk returns exactly the reference's lines")
-	t.Logf("window %s to %s: %d lines, %d pages of %d", since.Format(time.RFC3339), until.Format(time.RFC3339), len(walked), len(pages), page)
-	if len(queries) > 1 {
-		later := slices.Clone(queries[1:])
-		slices.Sort(later)
-		t.Logf("P1 Loki queries per page after the first: median %d, p95 %d, max %d", later[len(later)/2], later[len(later)*95/100], later[len(later)-1])
-		ratios := make([]float64, 0, len(pages))
-		for i, s := range scanned {
-			if n := len(pages[len(pages)-1-i]); n > 0 {
-				ratios = append(ratios, float64(s)/float64(n))
-			}
+	t.Logf("window %s to %s: %d lines, %d pages of %d", since.Format(time.RFC3339), until.Format(time.RFC3339), len(walked), len(stats), page)
+	var queries []int
+	var ratios []float64
+	var latencies []time.Duration
+	for i, st := range stats {
+		latencies = append(latencies, st.latency)
+		if i > 0 && st.queries >= 0 {
+			queries = append(queries, st.queries)
 		}
+		if st.scanned >= 0 && len(st.entries) > 0 {
+			ratios = append(ratios, float64(st.scanned)/float64(len(st.entries)))
+		}
+	}
+	if len(queries) > 0 {
+		slices.Sort(queries)
+		t.Logf("P1 Loki queries per page after the first: median %d, p95 %d, max %d", queries[len(queries)/2], queries[len(queries)*95/100], queries[len(queries)-1])
+	}
+	if len(ratios) > 0 {
 		slices.Sort(ratios)
 		t.Logf("P2 lines scanned per line returned: median %.2f", ratios[len(ratios)/2])
 	}

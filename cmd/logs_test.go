@@ -162,15 +162,27 @@ func TestReadLogs(t *testing.T) {
 	}
 }
 
-func TestReadLogs_StopsPastAPageCeiling(t *testing.T) {
+func TestReadLogs_StopsAfterEmptyPagesInARow(t *testing.T) {
 	requests := 0
 	res, err := readLogs(func(string, int) (logsReply, error) {
 		requests++
 		return logsReply{HasMore: true, NextCursor: strconv.Itoa(requests)}, nil
 	}, logWindow{}, 10, 5)
-	require.EqualError(t, err, errLogsPagingStalled().Error(), "empty pages with a moving cursor end at the ceiling")
-	assert.Equal(t, 10/5+logsPageSlack, requests)
+	require.EqualError(t, err, errLogsNoProgress(maxEmptyPages).Error(), "empty pages with a moving cursor end at the limit")
+	assert.Equal(t, maxEmptyPages, requests)
 	assert.Empty(t, res.Entries)
+}
+
+func TestReadLogs_ShortPagesKeepGoing(t *testing.T) {
+	requests := 0
+	res, err := readLogs(func(string, int) (logsReply, error) {
+		requests++
+		return logsReply{Entries: []logEntry{{Message: strconv.Itoa(requests)}}, HasMore: requests < 40, NextCursor: strconv.Itoa(requests)}, nil
+	}, logWindow{}, 500, 5000)
+	require.NoError(t, err, "a moving cursor that adds lines is progress, however short its pages")
+	assert.Equal(t, 40, requests)
+	assert.Len(t, res.Entries, 40)
+	assert.Equal(t, logsWhole, res.Outcome)
 }
 
 func TestReadLogs_AnOlderServersReplyIsJudgedAfterTheWindowFilter(t *testing.T) {

@@ -147,7 +147,7 @@ func init() {
 	agentLogsCmd.Flags().Var(&since, "since", "How far back to read: a duration ago, such as 2h or 7d, or an RFC3339 timestamp. With --until alone, counts back from --until. Returns at most the newest --limit lines in that window")
 	// String keeps Go's format so Set can re-parse it; only the displayed default is shortened.
 	agentLogsCmd.Flags().Lookup("since").DefValue = formatLogWindow(agentLogsDefaultWindow)
-	agentLogsCmd.Flags().Int("limit", agentLogsDefaultLines, fmt.Sprintf("How many of the newest lines to print, up to %d", agentLogsMaxLines))
+	agentLogsCmd.Flags().Int("limit", agentLogsDefaultLines, msgLogsLimitUsage(agentLogsMaxLines))
 	agentLogsCmd.Flags().Var(&logTimeFlag{name: "until"}, "until", "Read up to, but not including, this time: a duration ago or an RFC3339 timestamp")
 	agentLogsCmd.Flags().BoolP("tail", "t", false, "Stream logs in real time, starting from now. Cannot be combined with --since, --until, or --limit")
 }

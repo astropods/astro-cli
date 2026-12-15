@@ -657,7 +657,7 @@ func TestMCPAgentLogsCapsLimitAtOnePage(t *testing.T) {
 	require.NotNil(t, limit)
 	require.NotNil(t, limit.Maximum, "the schema tells clients the cap")
 	assert.InDelta(t, float64(agentLogsPageLines), *limit.Maximum, 0)
-	assert.Equal(t, msgMCPDescriptionWithMax(agentLogsCmd.Flags().Lookup("limit").Usage, agentLogsPageLines), limit.Description, "the description states the cap the schema enforces")
+	assert.Equal(t, msgLogsLimitUsage(agentLogsMCPLimit), limit.Description, "the description states only the cap the schema enforces")
 
 	_, _, err = tool.argv(map[string]any{"name": "my-agent", "limit": float64(agentLogsPageLines)})
 	require.NoError(t, err, "one page is allowed")

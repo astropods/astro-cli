@@ -97,8 +97,8 @@ type logPages struct {
 	Skipped []string
 }
 
-// logsPageSlack is how many pages past limit/page a read may take, for short pages.
-const logsPageSlack = 8
+// maxEmptyPages is how many pages in a row may add no lines before a read stops.
+const maxEmptyPages = 8
 
 // readLogs reads the newest limit lines of window w, at most page lines per request, following
 // the server's cursor. On an error after the first page, it returns the lines it read with the error.
@@ -114,8 +114,8 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 		}
 		return res, err
 	}
-	maxPages := limit/page + logsPageSlack
-	for requests := 1; ; requests++ {
+	empty := 0
+	for {
 		n := min(limit-total, page)
 		reply, err := fetch(cursor, n)
 		if err != nil {
@@ -130,6 +130,10 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 		res.Kubernetes = reply.Source == logsSourceKubernetes
 		res.Skipped = append(res.Skipped, reply.SkippedAt...)
 		full := len(reply.Entries) >= n
+		empty++
+		if len(reply.Entries) > 0 {
+			empty = 0
+		}
 		switch {
 		case reply.Legacy && full && total < limit:
 			return finish(logsServerCannotPage, nil)
@@ -143,8 +147,10 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 			return finish(logsWhole, nil)
 		case total >= limit:
 			return finish(logsCapped, nil)
-		case reply.NextCursor == "" || reply.NextCursor == cursor || requests >= maxPages:
+		case reply.NextCursor == "" || reply.NextCursor == cursor:
 			return finish(logsCapped, errLogsPagingStalled())
+		case empty >= maxEmptyPages:
+			return finish(logsCapped, errLogsNoProgress(empty))
 		}
 		cursor = reply.NextCursor
 	}

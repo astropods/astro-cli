@@ -221,14 +221,13 @@ func buildMCPTool(c *cobra.Command, policy mcpPolicy) (mcpTool, error) {
 			t.hasJSON = true
 			prop.Default = json.RawMessage("true")
 		}
-		maxInt := policy.maxInts[f.Name]
-		if maxInt != 0 {
-			m := float64(maxInt)
-			prop.Maximum = &m
-			prop.Description = msgMCPDescriptionWithMax(f.Usage, maxInt)
+		limit, capped := policy.intCaps[f.Name]
+		if capped {
+			m := float64(limit.max)
+			prop.Maximum, prop.Description = &m, limit.usage
 		}
 		schema.Properties[f.Name] = prop
-		t.params = append(t.params, mcpParam{name: f.Name, flag: f, max: maxInt})
+		t.params = append(t.params, mcpParam{name: f.Name, flag: f, max: limit.max})
 	}
 	c.NonInheritedFlags().VisitAll(addFlag)
 	c.InheritedFlags().VisitAll(addFlag)
