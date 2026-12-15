@@ -449,9 +449,9 @@ Open the chat interface at the address `ast project start` prints (http://localh
 
 When the project's `origin` remote points at github.com, offer to connect the repository to the blueprint with `ast blueprint connect`. After that, every push to the branch builds a new version on the server, so the user doesn't run `ast push` for each change.
 
-Ask before running it unless the user asked for it. It adds a push webhook to the repository and starts a build on every push to the branch.
+Ask before running it unless the user asked for it. It adds a push webhook to the repository, builds the branch's latest commit right away, and starts a build on every push to the branch.
 
-Run it in the directory that holds `astropods.yml`, once the blueprint exists and the branch is on GitHub. The first `ast push` creates the blueprint. The first run may open a browser so the user can authorize GitHub. Full reference: https://docs.astropods.com/cli/blueprint.md
+Run it in the directory that holds `astropods.yml`, once the blueprint exists and the branch is on GitHub. The first `ast push` creates the blueprint. If GitHub isn't authorized for the account yet, the command opens a browser and waits up to 5 minutes for the user to finish, which can outlast a shell timeout. With `--non-interactive`, it prints the authorization link and exits instead: give the user the link, then run the command again. Full reference: https://docs.astropods.com/cli/blueprint.md
 
 ## Deploy on Astropods button
 
@@ -467,4 +467,4 @@ Put it directly under the README's H1, on one line: `[![Deploy on Astropods](<im
   - `repo`: `<owner>/<repo>` from the `origin` remote, without `.git`.
   - `path`: the directory that holds `astropods.yml`, relative to the repository root. Leave out `&path=` when it's at the root.
 
-The link builds from the default branch, so it works once `astropods.yml` is pushed there. Visitors deploy the author's blueprint only when it is public and connected to the repository with `ast blueprint connect`. A blueprint published only with `ast blueprint push` isn't found. Full reference: https://docs.astropods.com/deploy-button.md
+The link builds from the default branch, so it works once `astropods.yml` is pushed there. Visitors deploy the author's blueprint only when it is public and connected to the repository through GitHub, for example with `ast blueprint connect`. A blueprint published only with `ast blueprint push` isn't found. Full reference: https://docs.astropods.com/deploy-button.md
