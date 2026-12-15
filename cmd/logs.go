@@ -124,6 +124,11 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 		if err != nil {
 			return finish(logsCapped, err)
 		}
+		// A bare array after the first page came from a server that predates paging, during a
+		// deploy or rollback. It ignored the cursor, so its lines are ones already read.
+		if reply.Legacy && cursor != "" {
+			return finish(logsCapped, errLogsServerStoppedPaging())
+		}
 		entries := reply.Entries
 		if reply.Legacy {
 			entries = inWindow(entries, w)

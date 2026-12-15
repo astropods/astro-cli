@@ -155,6 +155,7 @@ func TestLogsPagingMessages(t *testing.T) {
 	assert.EqualError(t, errLogsLimitOutOfRange(0, 50000), "--limit must be from 1 to 50000, got 0")
 	assert.EqualError(t, errMCPInputAboveMax("limit", 5000), `input "limit" must be at most 5000`)
 	assert.EqualError(t, errLogsPagingStalled(), "the server's logs cursor stopped moving back, so the CLI stopped; please report this")
+	assert.EqualError(t, errLogsServerStoppedPaging(), "the server stopped paging partway through, which happens while it's being updated; try again in a few minutes")
 	assert.EqualError(t, errLogsLimitWithTail(), "--limit cannot be used with --tail, which streams every new line")
 }
 

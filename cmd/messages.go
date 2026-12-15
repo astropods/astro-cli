@@ -2405,6 +2405,10 @@ func errLogsPagingStalled() error {
 	return errors.New("the server's logs cursor stopped moving back, so the CLI stopped; please report this")
 }
 
+func errLogsServerStoppedPaging() error {
+	return errors.New("the server stopped paging partway through, which happens while it's being updated; try again in a few minutes")
+}
+
 func errLogsLimitWithTail() error {
 	return errors.New("--limit cannot be used with --tail, which streams every new line")
 }

@@ -76,6 +76,8 @@ type pagedServer struct {
 	cycle bool
 	// failOn makes that request, counting from 1, fail.
 	failOn int
+	// legacyOn makes that request, counting from 1, answer as a server that predates paging.
+	legacyOn int
 	asked  []int
 }
 
@@ -94,6 +96,9 @@ func (s *pagedServer) fetch(cursor string, n int) (logsReply, error) {
 		if end, err = strconv.Atoi(cursor); err != nil {
 			return logsReply{}, err
 		}
+	}
+	if len(s.asked) == s.legacyOn {
+		return logsReply{Entries: s.stored[max(0, len(s.stored)-n):], Legacy: true}, nil
 	}
 	start := max(0, end-n)
 	reply := logsReply{Entries: s.stored[start:end], Source: "loki"}
@@ -151,6 +156,7 @@ func TestReadLogs(t *testing.T) {
 		{name: "a cursor that doesn't move stops paging with an error", server: pagedServer{stored: stored, stuck: true}, limit: 100, page: 10, wantEntries: stored[5:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErrStall: true},
 		{name: "cursors that loop stop paging with an error", server: pagedServer{stored: stored, cycle: true}, limit: 100, page: 10, wantEntries: slices.Concat(stored[15:], stored[15:], stored[15:]), wantOutcome: logsCapped, wantAsked: []int{10, 10, 10}, wantErrStall: true},
 		{name: "an instant reported on several pages is named once", server: pagedServer{stored: stored, skippedAt: "t00010", skippedEvery: true}, limit: 100, page: 10, wantEntries: stored, wantAsked: []int{10, 10, 10}, wantSkipped: []string{"t00010"}},
+		{name: "an older server answering a later page stops paging with an error", server: pagedServer{stored: stored, legacyOn: 2}, limit: 100, page: 10, wantEntries: stored[15:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErr: errLogsServerStoppedPaging()},
 		{name: "a failure after the first page keeps the lines read", server: pagedServer{stored: stored, failOn: 2}, limit: 100, page: 10, wantEntries: stored[15:], wantOutcome: logsCapped, wantAsked: []int{10, 10}, wantErr: errPagedServer},
 		{name: "a failure on the first page reads nothing", server: pagedServer{stored: stored, failOn: 1}, limit: 100, page: 10, wantOutcome: logsCapped, wantAsked: []int{10}, wantErr: errPagedServer},
 	}
@@ -161,7 +167,7 @@ func TestReadLogs(t *testing.T) {
 			case tc.wantErrStall:
 				require.EqualError(t, err, errLogsPagingStalled().Error())
 			case tc.wantErr != nil:
-				require.ErrorIs(t, err, tc.wantErr)
+				require.EqualError(t, err, tc.wantErr.Error())
 			default:
 				require.NoError(t, err)
 			}
