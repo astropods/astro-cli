@@ -516,13 +516,13 @@ func errServerStatus(status int, summary string) error {
 // Its page is HTML meant for a browser, so only the firewall ID is kept.
 func msgFirewallRefusal(status int, firewallID string) string {
 	if status == http.StatusForbidden {
-		return fmt.Sprintf("Astropods' firewall blocked the request (firewall ID %s)", firewallID)
+		return fmt.Sprintf("The firewall blocked the request (firewall ID %s)", firewallID)
 	}
-	return fmt.Sprintf("The firewall in front of Astropods answered with status %d (firewall ID %s)", status, firewallID)
+	return fmt.Sprintf("The firewall answered with status %d (firewall ID %s)", status, firewallID)
 }
 
 func msgFirewallBlockedHeadline() string {
-	return "Astropods' firewall blocked the request"
+	return "The firewall blocked the request"
 }
 
 func msgFixFirewallBlock(firewallID string) string {
