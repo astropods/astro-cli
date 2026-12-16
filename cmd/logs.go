@@ -129,7 +129,7 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 		switch {
 		case reply.Legacy && reachesBefore(reply.Entries, w.Start):
 			return finish(logsWhole, nil)
-		case reply.Legacy && full && (total < limit || n == page):
+		case reply.Legacy && full && n == page:
 			return finish(logsServerCannotPage, nil)
 		case reply.Legacy && full:
 			return finish(logsCapped, nil)
@@ -152,6 +152,8 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 
 func logsNote(outcome logsOutcome, lines int, w logWindow, kubernetes, atMax bool) string {
 	switch {
+	case outcome == logsCapped && lines == 0:
+		return msgNoLogsRaiseLimit()
 	case outcome == logsCapped:
 		return msgLogsCapped(lines, w, atMax)
 	case outcome == logsServerCannotPage && lines == 0:

@@ -238,6 +238,11 @@ func buildMCPTool(c *cobra.Command, policy mcpPolicy) (mcpTool, error) {
 	}
 	c.NonInheritedFlags().VisitAll(addFlag)
 	c.InheritedFlags().VisitAll(addFlag)
+	for name := range policy.intCaps {
+		if prop, ok := schema.Properties[name]; !ok || prop.Type != "integer" {
+			return mcpTool{}, fmt.Errorf("mcp: %s: intCaps names --%s, which isn't an integer flag of the command", key, name)
+		}
+	}
 
 	argSpec := policy.args
 	if argSpec == "" {

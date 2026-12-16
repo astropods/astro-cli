@@ -148,6 +148,7 @@ func TestLogsPagingMessages(t *testing.T) {
 	assert.Equal(t, "Showed the newest 4000 lines. This cluster keeps only the pod's current log, so older lines can't be read.", msgLogsCannotPage(4000))
 	assert.Equal(t, "No logs found in the window. This cluster keeps only the pod's current log.", msgNoLogsInPodLog())
 	assert.Equal(t, "No logs found in the window among the newest lines this server returned. It can't page logs, so older lines can't be read.", msgNoLogsServerCannotPage())
+	assert.Equal(t, "No logs found in the window among the newest lines this server returned. Raise --limit to read further back.", msgNoLogsRaiseLimit())
 	assert.Equal(t, "How many of the newest lines to print, up to 5000", msgLogsLimitUsage(5000))
 	assert.EqualError(t, errLogsNoProgress(8), "the server returned 8 pages of logs in a row with no lines, so the CLI stopped; please report this")
 	assert.Equal(t, "Showed the newest 5000 lines. This server can't page logs, so older lines can't be read.", msgLogsServerCannotPage(5000))

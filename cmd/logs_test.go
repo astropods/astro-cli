@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -204,18 +205,21 @@ func TestReadLogs_AnOlderServersReplyIsJudgedAfterTheWindowFilter(t *testing.T) 
 		name        string
 		served      []logEntry
 		limit       int
+		page        int
 		wantEntries []logEntry
 		wantOutcome logsOutcome
 	}{
 		{name: "a full reply outside the window leaves nothing and can't page", served: outside, limit: 10, wantOutcome: logsServerCannotPage},
 		{name: "a full reply partly outside the window can't page", served: append(slices.Clone(inside), outside...), limit: 10, wantEntries: inside, wantOutcome: logsServerCannotPage},
 		{name: "a full page inside the window at the limit can't page", served: inside, limit: 2, wantEntries: inside, wantOutcome: logsServerCannotPage},
+		{name: "a reply under a page that the window filter shortened can grow with a higher limit", served: append(slices.Clone(inside[:1]), outside[0]), limit: 2, page: 4, wantEntries: inside[:1], wantOutcome: logsCapped},
 		{name: "a full reply that reaches back past the window's start read the whole window", served: []logEntry{{Timestamp: "2026-01-02T14:59:00Z", Message: "before"}, inside[0]}, limit: 10, wantEntries: inside[:1], wantOutcome: logsWhole},
 		{name: "a reply past the window's start is still capped when it holds more than the limit", served: []logEntry{{Timestamp: "2026-01-02T14:59:00Z", Message: "before"}, inside[0], inside[1]}, limit: 1, wantEntries: inside[1:], wantOutcome: logsCapped},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := readLogs(func(string, int) (logsReply, error) { return logsReply{Entries: tc.served, Legacy: true}, nil }, w, tc.limit, 2)
+			page := cmp.Or(tc.page, 2)
+			res, err := readLogs(func(string, int) (logsReply, error) { return logsReply{Entries: tc.served, Legacy: true}, nil }, w, tc.limit, page)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantEntries, res.Entries)
 			assert.Equal(t, tc.wantOutcome, res.Outcome)
@@ -292,6 +296,7 @@ func TestLogsNote(t *testing.T) {
 		{name: "an empty fallback that can't page names the pod log", outcome: logsSourceCannotPage, kubernetes: true, want: msgNoLogsInPodLog()},
 		{name: "an older server that can't page says so", outcome: logsServerCannotPage, lines: 4000, want: msgLogsServerCannotPage(4000)},
 		{name: "an older server with nothing in the window says both", outcome: logsServerCannotPage, want: msgNoLogsServerCannotPage()},
+		{name: "a capped read with nothing in the window says a higher limit reads further back", outcome: logsCapped, want: msgNoLogsRaiseLimit()},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

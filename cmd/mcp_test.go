@@ -218,6 +218,15 @@ func TestMCPToolSchemaFromFlags(t *testing.T) {
 	}
 }
 
+func TestMCPToolIntCapsNeedsAnIntegerFlag(t *testing.T) {
+	for _, flag := range []string{"template", "ratio", "missing"} {
+		_, err := buildMCPTool(mcpTestWidgetCmd(t), mcpPolicy{class: mcpRead, intCaps: map[string]mcpIntCap{flag: {max: 10, usage: "capped"}}})
+		require.Error(t, err, "a cap on --%s would advertise a maximum nothing enforces", flag)
+	}
+	_, err := buildMCPTool(mcpTestWidgetCmd(t), mcpPolicy{class: mcpRead, intCaps: map[string]mcpIntCap{"limit": {max: 10, usage: "capped"}}})
+	require.NoError(t, err)
+}
+
 func TestMCPToolArgsOverrideRenamesPositional(t *testing.T) {
 	c := &cobra.Command{Use: "deploy <name>"}
 	c.Flags().String("name", "", "Display name")

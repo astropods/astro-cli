@@ -2385,6 +2385,10 @@ func msgNoLogsServerCannotPage() string {
 	return "No logs found in the window among the newest lines this server returned. It can't page logs, so older lines can't be read."
 }
 
+func msgNoLogsRaiseLimit() string {
+	return "No logs found in the window among the newest lines this server returned. Raise --limit to read further back."
+}
+
 func msgLogsServerCannotPage(lines int) string {
 	return fmt.Sprintf("Showed the newest %d lines. This server can't page logs, so older lines can't be read.", lines)
 }
