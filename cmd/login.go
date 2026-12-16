@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -533,24 +534,47 @@ func createAccount(serverURL, accessToken, name string, verbose bool) (auth.Stor
 
 // fetchUserAccounts calls GET /api/v1/me on the server to get the user's accounts.
 func fetchUserAccounts(serverURL, accessToken string) ([]auth.StoredAccount, error) {
-	reqURL := fmt.Sprintf("%s/api/v1/me", serverURL)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, reqURL, nil)
+	me, status, err := fetchMe(context.Background(), serverURL, accessToken)
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		return nil, fmt.Errorf("server returned status %d", status)
+	}
 	if err != nil {
 		return nil, err
+	}
+	return me.Accounts, nil
+}
+
+type meResponse struct {
+	// Delegated is set for an agent or app token, which /me answers with an
+	// agent or app field beside the person.
+	Delegated bool
+	Accounts  []auth.StoredAccount
+}
+
+// fetchMe calls GET /api/v1/me. A non-2xx response returns its status with an *apiError.
+func fetchMe(ctx context.Context, serverURL, accessToken string) (meResponse, int, error) {
+	reqURL := fmt.Sprintf("%s/api/v1/me", serverURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return meResponse{}, -1, err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 
 	resp, err := http.DefaultClient.Do(req) //nolint:gosec
 	if err != nil {
-		return nil, err
+		return meResponse{}, -1, err
 	}
 	defer resp.Body.Close() //nolint:errcheck,gosec
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("server returned status %d", resp.StatusCode)
+		body, _ := io.ReadAll(resp.Body)
+		return meResponse{}, resp.StatusCode, newAPIError(resp.StatusCode, body)
 	}
 
 	var result struct {
+		Agent    *struct{} `json:"agent"`
+		App      *struct{} `json:"app"`
 		Accounts []struct {
 			ID             string `json:"id"`
 			Name           string `json:"name"`
@@ -561,12 +585,12 @@ func fetchUserAccounts(serverURL, accessToken string) ([]auth.StoredAccount, err
 		} `json:"accounts"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
+		return meResponse{}, resp.StatusCode, err
 	}
 
-	var accounts []auth.StoredAccount
+	me := meResponse{Delegated: result.Agent != nil || result.App != nil}
 	for _, a := range result.Accounts {
-		accounts = append(accounts, auth.StoredAccount{
+		me.Accounts = append(me.Accounts, auth.StoredAccount{
 			ID:             a.ID,
 			Name:           a.Name,
 			DisplayName:    a.DisplayName,
@@ -575,7 +599,7 @@ func fetchUserAccounts(serverURL, accessToken string) ([]auth.StoredAccount, err
 			OrganizationID: a.OrganizationID,
 		})
 	}
-	return accounts, nil
+	return me, resp.StatusCode, nil
 }
 
 // mergePriorAccountsOnFetchFailure keeps the last known account list and personal

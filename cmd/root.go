@@ -125,14 +125,21 @@ func printFirstRunNotice(w io.Writer) {
 // buildTelemetryClient creates a one-shot telemetry client.
 // User identity enrichment happens on the web client — CLI just needs the same UserID.
 func buildTelemetryClient() *telemetry.Client {
-	userID := ""
+	deviceID := telemetry.GetDeviceID(buildinfo.BinaryName)
+	return telemetry.NewClient(telemetryUserID(), deviceID, buildinfo.Version)
+}
+
+// telemetryUserID is the saved profile's user, or "" when there is none or an
+// agent or app token in ASTRO_ACCESS_TOKEN ran the command instead.
+func telemetryUserID() string {
+	if envTokenModeActive() || auth.LooksLikeAgentToken(auth.GetEnvAccessToken()) {
+		return ""
+	}
 	storage := auth.NewStorage(buildinfo.BinaryName)
 	if profile, err := storage.GetCurrentProfile(); err == nil && profile.User != nil {
-		userID = profile.User.ID
+		return profile.User.ID
 	}
-	deviceID := telemetry.GetDeviceID(buildinfo.BinaryName)
-
-	return telemetry.NewClient(userID, deviceID, buildinfo.Version)
+	return ""
 }
 
 func init() {

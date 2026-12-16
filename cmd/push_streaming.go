@@ -53,7 +53,7 @@ func dockerPushWithRetry(ctx context.Context, dockerCli *client.Client, imageRef
 			RegistryAuth: authStr,
 		})
 		if err != nil {
-			return 0, fmt.Errorf("failed to initiate push: %w", err)
+			return 0, registryPushError(fmt.Errorf("failed to initiate push: %w", err))
 		}
 
 		totalBytes, err := streamDockerPushProgress(pushResp, label)
@@ -80,7 +80,16 @@ func dockerPushWithRetry(ctx context.Context, dockerCli *client.Client, imageRef
 		time.Sleep(wait)
 	}
 
-	return 0, lastErr
+	return 0, registryPushError(lastErr)
+}
+
+// registryPushError says the env token expired when the registry refused it,
+// since the CLI can't renew it. The daemon reports a refusal only as text.
+func registryPushError(err error) error {
+	if envTokenModeActive() && strings.Contains(strings.ToLower(err.Error()), "unauthorized") {
+		return errEnvTokenExpired(err)
+	}
+	return err
 }
 
 // pushImageToRegistryStreaming pushes an image using Docker Engine API streaming.
