@@ -516,17 +516,17 @@ func errServerStatus(status int, summary string) error {
 // Its page is HTML meant for a browser, so only the firewall ID is kept.
 func msgFirewallRefusal(status int, firewallID string) string {
 	if status == http.StatusForbidden {
-		return fmt.Sprintf("The firewall blocked the request (firewall ID %s)", firewallID)
+		return fmt.Sprintf("Astropods blocked this request (firewall ID %s)", firewallID)
 	}
-	return fmt.Sprintf("The firewall answered with status %d (firewall ID %s)", status, firewallID)
+	return fmt.Sprintf("Astropods answered with status %d (firewall ID %s)", status, firewallID)
 }
 
 func msgFirewallBlockedHeadline() string {
-	return "The firewall blocked the request"
+	return "Astropods blocked this request"
 }
 
 func msgFixFirewallBlock(firewallID string) string {
-	return fmt.Sprintf("Something in the request looked like an attack to it. If this keeps happening, send firewall ID %s to Astropods support.", firewallID)
+	return fmt.Sprintf("If this keeps happening, send firewall ID %s to Astropods support.", firewallID)
 }
 
 // errRegistrationBlockedByFirewall explains a register call the firewall
@@ -537,7 +537,7 @@ func errRegistrationBlockedByFirewall(firewallID string) error {
 }
 
 func msgFixRegistrationFirewallBlock(firewallID string) string {
-	return fmt.Sprintf("Something in it looked like an attack, most often the Git commit title sent with the build. "+
+	return fmt.Sprintf("The Git commit title sent with the build is a common cause. "+
 		"Retry with '%s push -m \"<short message>\"'. If it's still blocked, send firewall ID %s to Astropods support.",
 		buildinfo.BinaryName, firewallID)
 }
