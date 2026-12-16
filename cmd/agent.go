@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,7 +17,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/astropods/astro-cli/internal/buildinfo"
-	"github.com/astropods/astro-cli/internal/envvar"
 	"github.com/astropods/astro-cli/internal/theme"
 )
 
@@ -36,7 +34,7 @@ const agentLogsPageLines = 5000
 const agentLogsMCPLimit = agentLogsPageLines
 
 func agentLogsLimitCap() int {
-	if os.Getenv(envvar.Via) == "mcp" {
+	if runningUnderMCP() {
 		return agentLogsMCPLimit
 	}
 	return agentLogsMaxLines

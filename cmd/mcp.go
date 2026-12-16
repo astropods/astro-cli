@@ -42,6 +42,13 @@ Add it to Claude Code:
 	RunE: runMCP,
 }
 
+// viaMCP is the ASTRO_VIA value ast mcp sets on the commands it runs.
+const viaMCP = "mcp"
+
+func runningUnderMCP() bool {
+	return os.Getenv(envvar.Via) == viaMCP
+}
+
 func init() {
 	mcpCmd.Flags().Bool("read-only", false, "Serve only tools that read, never ones that change anything")
 	mcpCmd.Flags().String("account", "", "Run every tool in this account instead of the current one")
@@ -453,7 +460,7 @@ func (r *mcpExecRunner) run(ctx context.Context, args []string, dir string, time
 	child := exec.CommandContext(ctx, r.executable, args...) //nolint:gosec
 	child.Dir = dir
 	child.Env = append(os.Environ(),
-		envvar.Via+"=mcp",
+		envvar.Via+"="+viaMCP,
 		"NO_COLOR=1",
 	)
 	child.WaitDelay = 5 * time.Second
