@@ -189,3 +189,41 @@ func TestRunBlueprintPushChecksTheRegistrationBodyBeforeTheBuild(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckRegistrationSendsTheSpecWithoutSecretDefaults(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	writeAccountTestCredentials(t, accountTestCreds("alice"))
+	fs := newFirewallServer(t, "")
+
+	p := NewPushPipeline(context.Background(), PushPipelineConfig{
+		Account:      "alice",
+		AgentName:    "daily-driver",
+		RegistryHost: "registry.example.com",
+	})
+	p.specMap = map[string]any{
+		"spec":  "blueprint/v1",
+		"name":  "daily-driver",
+		"agent": map[string]any{"build": map[string]any{"context": "."}},
+		"inputs": map[string]any{
+			"API_KEY":   map[string]any{"name": "API_KEY", "secret": true, "default": "sk-secret"},
+			"LOG_LEVEL": map[string]any{"name": "LOG_LEVEL", "default": "debug"},
+		},
+	}
+	p.readme = "Run `python -m app` to start it."
+	p.gitMetadata = gitmetadata.Metadata{CommitMessage: "feat: add jobs"}
+
+	require.NoError(t, p.CheckRegistration().Err())
+
+	require.Len(t, fs.dryRunBodies, 1)
+	body := fs.dryRunBodies[0]
+	specContent, _ := body["spec_content"].(string)
+	assert.NotContains(t, specContent, "sk-secret", "a secret default must never leave the machine")
+	assert.Contains(t, specContent, "debug", "a non-secret default is part of the spec")
+	assert.Contains(t, specContent, "registry.example.com/alice/", "the spec is the registry form Register sends")
+	assert.Equal(t, "Run `python -m app` to start it.", body["readme"])
+	assert.Equal(t, "feat: add jobs", body["commit_message"])
+
+	inputs := p.specMap["inputs"].(map[string]any)
+	assert.Equal(t, "sk-secret", inputs["API_KEY"].(map[string]any)["default"], "the check works on a copy; the pipeline's spec is unchanged")
+	assert.Contains(t, p.specMap["agent"], "build", "the copy, not the pipeline's spec, is put in registry form")
+}

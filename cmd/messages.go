@@ -530,15 +530,17 @@ func msgFixFirewallBlock(firewallID string) string {
 }
 
 // errRegistrationBlockedByFirewall explains a register call the firewall
-// stopped. The free text in it is AGENT.md and the commit message, and only
-// the commit message changes from one push to the next.
+// stopped. The free text in it is the commit message and AGENT.md, and either
+// can set the firewall off (shell commands in backticks do), so the hint names
+// both rather than guessing which.
 func errRegistrationBlockedByFirewall(firewallID string) error {
 	return newCLIError(msgFirewallBlockedHeadline(), msgFixRegistrationFirewallBlock(firewallID), nil)
 }
 
 func msgFixRegistrationFirewallBlock(firewallID string) string {
-	return fmt.Sprintf("The Git commit title sent with the build is a common cause. "+
-		"Retry with '%s push -m \"<short message>\"'. If it's still blocked, send firewall ID %s to Astropods support.",
+	return fmt.Sprintf("Text sent with the build, the commit message or AGENT.md, is a common cause. "+
+		"Retry with a short message ('%s push -m \"<short message>\"') or a simpler AGENT.md. "+
+		"If it's still blocked, send firewall ID %s to Astropods support.",
 		buildinfo.BinaryName, firewallID)
 }
 
