@@ -37,6 +37,8 @@ A typical project created by `ast project create` looks like:
 
 Everything the CLI needs to build and run the agent is driven by `astropods.yml`; the rest of the tree is the code and config that the spec refers to.
 
+The config files can also live in an `astropods/` folder at the project root. The CLI looks for `astropods.yml` and `EVALUATION.yaml` in `astropods/` first, then in the project root. When both places hold a file, the CLI uses the one in `astropods/` and prints a warning that names the root file it ignores. Paths in the spec, such as `build.context: .`, resolve from the project root, the folder that holds `astropods/`.
+
 ### The `astropods.yml` file
 
 `astropods.yml` is the single source of truth for your agent. The `spec` field MUST be `blueprint/v1`:

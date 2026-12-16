@@ -24,7 +24,7 @@ import (
 
 // runBuild assumes the spec at specPath is valid; callers must validate before invoking.
 func runBuild(ctx context.Context, specPath, agentName, tag string, platforms []string, noCache, verbose, quiet bool) error {
-	workingDir := filepath.Dir(specPath)
+	workingDir := specProjectDir(specPath)
 
 	astroSpec, err := parseSpec(specPath)
 	if err != nil {

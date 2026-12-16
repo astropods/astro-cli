@@ -263,6 +263,24 @@ func TestEvalValidate_RejectsAnUnknownPresetRef(t *testing.T) {
 	assert.Contains(t, err.Error(), "unknown preset reference")
 }
 
+func TestEvalValidate_ReadsPromptFilesBesideAnEvaluationInAstropodsDir(t *testing.T) {
+	dir := writeEvalProject(t, map[string]string{
+		"astropods/EVALUATION.yaml": "schema: evaluation/v1\n" +
+			"evaluators:\n" +
+			"  - key: response_quality\n" +
+			"    label: Response quality\n" +
+			"    type: llm\n" +
+			"    prompt_file: evaluation/response-quality.md\n" +
+			"    output:\n" +
+			"      type: number\n",
+		"astropods/evaluation/response-quality.md": "Assess the overall quality of the response.",
+	})
+
+	err := runEvalValidate(evalValidateCmdWithSpecFile(t, dir), nil)
+
+	require.NoError(t, err)
+}
+
 func TestEvalValidate_MissingFile(t *testing.T) {
 	dir := writeEvalProject(t, nil)
 

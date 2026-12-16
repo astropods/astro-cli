@@ -654,7 +654,7 @@ func warnDeprecatedMetaFields(specPath, workingDir string) {
 
 	agentMdPath := findAgentReadme(workingDir)
 	if agentMdPath == "" {
-		fmt.Fprintf(os.Stderr, "%s⚠%s  No AGENT.md found — create one next to your astropods.yml to make your agent more discoverable\n", colorYellow, colorReset)
+		fmt.Fprintf(os.Stderr, "%s⚠%s  No AGENT.md found — create one in the project directory to make your agent more discoverable\n", colorYellow, colorReset)
 		return
 	}
 

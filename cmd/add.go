@@ -65,7 +65,7 @@ func init() {
 }
 
 func runAddDomain(cmd *cobra.Command, domain, provider string) error {
-	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
+	specPath, err := resolveSpecPathFromCwd("")
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ func runAddModel(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	provider := args[0]
-	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
+	specPath, err := resolveSpecPathFromCwd("")
 	if err != nil {
 		return err
 	}
@@ -128,7 +128,7 @@ func runAddKnowledge(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	provider := args[0]
-	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
+	specPath, err := resolveSpecPathFromCwd("")
 	if err != nil {
 		return err
 	}
@@ -145,7 +145,7 @@ func runAddIntegration(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	provider := args[0]
-	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
+	specPath, err := resolveSpecPathFromCwd("")
 	if err != nil {
 		return err
 	}
@@ -166,7 +166,7 @@ func runAddProvider(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	name := args[0]
-	specPath, err := resolveSpecPathFromCwd(flagString(cmd, "file"))
+	specPath, err := resolveSpecPathFromCwd("")
 	if err != nil {
 		return err
 	}
@@ -242,7 +242,7 @@ func builtinCredentials(specPath, domain, provider string) []add.ProviderVar {
 }
 
 // collectCredentials launches the credentials TUI for the given vars and
-// appends any entered values to the .env file next to the spec.
+// appends any entered values to the .env file in the project directory.
 func collectCredentials(specPath, providerName string, vars []add.ProviderVar) {
 	creds := make([]credentials.Credential, len(vars))
 	for i, v := range vars {
@@ -254,7 +254,7 @@ func collectCredentials(specPath, providerName string, vars []add.ProviderVar) {
 		return
 	}
 
-	envPath := filepath.Join(filepath.Dir(specPath), ".env")
+	envPath := filepath.Join(specProjectDir(specPath), ".env")
 
 	if err := writeEnv(envPath, providerName, creds, values); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not write %s: %v\n", envPath, err)

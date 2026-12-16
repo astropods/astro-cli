@@ -116,13 +116,19 @@ func msgDevEnvStoreLoaded(count int) string {
 
 func errNoSpecFile() error {
 	return fmt.Errorf(
-		"astropods.yml not found in current directory, run '%s project create' to create a new agent harness or pass -f to specify a path to a valid spec",
+		"astropods.yml not found in astropods/ or the current directory, run '%s project create' to create a new agent harness or pass -f to specify a path to a valid spec",
 		buildinfo.BinaryName,
 	)
 }
 
 func errNoEvaluationFile() error {
-	return fmt.Errorf("%s not found beside astropods.yml", strings.Join(evaluationFilenameAliases, " or "))
+	return fmt.Errorf("%s not found in astropods/ or the project directory", strings.Join(evaluationFilenameAliases, " or "))
+}
+
+// msgRootConfigFileIgnored says which root config file a file in astropods/
+// shadows, so a stale copy at the root is not edited by mistake.
+func msgRootConfigFileIgnored(ignored, used string) string {
+	return fmt.Sprintf("Ignoring %s in the project directory: %s takes precedence", ignored, used)
 }
 
 func errAgentTargetRequired() error {

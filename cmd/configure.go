@@ -237,7 +237,7 @@ func runConfigure(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}
 
-	specPath, err := resolveSpecPath(flagString(cmd, "file"), workingDir)
+	specPath, err := resolveSpecPath("", workingDir)
 	if err != nil {
 		return err
 	}
@@ -464,7 +464,7 @@ func runConfigureFlags(cmd *cobra.Command, importFile string, setVals, unsetKeys
 	// Resolve spec for project name (needed by MergeProjectVars).
 	var specName string
 	if importFile != "" || len(setVals) > 0 {
-		specPath, err := resolveSpecPath(flagString(cmd, "file"), workingDir)
+		specPath, err := resolveSpecPath("", workingDir)
 		if err != nil {
 			return err
 		}

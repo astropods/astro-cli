@@ -75,7 +75,7 @@ type PushPipeline struct {
 func (p *PushPipeline) CollectGitMetadata() *PushPipeline {
 	return p.step(func() error {
 		if !p.cfg.SkipBuild {
-			p.gitMetadata = gitmetadata.CollectMetadata(filepath.Dir(p.cfg.SpecPath), p.relevantGitPaths()...)
+			p.gitMetadata = gitmetadata.CollectMetadata(specProjectDir(p.cfg.SpecPath), p.relevantGitPaths()...)
 			if err := p.validateDirtyPush(); err != nil {
 				return err
 			}
@@ -92,7 +92,7 @@ func (p *PushPipeline) relevantGitPaths() []string {
 }
 
 func relevantGitPaths(specPath string, components []spec.Component) []string {
-	workingDir := filepath.Dir(specPath)
+	workingDir := specProjectDir(specPath)
 	paths := []string{workingDir}
 	for _, component := range components {
 		paths = append(paths, filepath.Clean(filepath.Join(workingDir, component.Build.Context)))
@@ -159,7 +159,7 @@ func (p *PushPipeline) ParseSpec() *PushPipeline {
 		}
 		p.astroSpec = astroSpec
 
-		workingDir := filepath.Dir(p.cfg.SpecPath)
+		workingDir := specProjectDir(p.cfg.SpecPath)
 		warnDeprecatedMetaFields(p.cfg.SpecPath, workingDir)
 
 		specData, err := os.ReadFile(p.cfg.SpecPath) //nolint:gosec
@@ -194,7 +194,7 @@ func (p *PushPipeline) Build() *PushPipeline {
 		printStep("Building images")
 		fmt.Fprintln(progressW()) //nolint:errcheck,gosec
 
-		workingDir := filepath.Dir(p.cfg.SpecPath)
+		workingDir := specProjectDir(p.cfg.SpecPath)
 		cli, err := newDockerClient()
 		if err != nil {
 			return err
@@ -306,10 +306,10 @@ func (p *PushPipeline) StripSecrets() *PushPipeline {
 	})
 }
 
-// LoadReadme reads AGENT.md from the spec's working directory.
+// LoadReadme reads AGENT.md from the project directory.
 func (p *PushPipeline) LoadReadme() *PushPipeline {
 	return p.step(func() error {
-		workingDir := filepath.Dir(p.cfg.SpecPath)
+		workingDir := specProjectDir(p.cfg.SpecPath)
 		if readmePath := findAgentReadme(workingDir); readmePath != "" {
 			if data, err := os.ReadFile(readmePath); err == nil { //nolint:gosec
 				p.readme = string(data)
@@ -348,7 +348,7 @@ func (p *PushPipeline) UploadReadmeAssets() *PushPipeline {
 			return nil
 		}
 
-		workingDir := filepath.Dir(p.cfg.SpecPath)
+		workingDir := specProjectDir(p.cfg.SpecPath)
 		printStep("Uploading AGENT.md images...")
 		assets, err := uploadReadmeAssets(p.ctx, pushBaseURL(), p.cfg.Account, p.cfg.AgentName, workingDir, images, p.cfg.Verbose)
 		if err != nil {

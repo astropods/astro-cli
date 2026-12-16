@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -55,7 +54,7 @@ already connected GitHub in the web app, it doesn't.`,
 func init() {
 	blueprintCmd.AddCommand(blueprintConnectCmd)
 	registerConnectFlags(blueprintConnectCmd)
-	blueprintConnectCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
+	blueprintConnectCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods/astropods.yml, else astropods.yml)")
 	blueprintConnectCmd.Flags().Bool("json", false, "Print the connection as JSON on success; progress moves to stderr")
 }
 
@@ -170,10 +169,10 @@ func runBlueprintConnect(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// resolveConnectBlueprint returns the blueprint name and the directory holding
-// its spec. The spec names the blueprint when no argument does, and its
-// directory is the agent's place in the repository. specDir is "" (the working
-// directory) when there is no spec.
+// resolveConnectBlueprint returns the blueprint name and the spec's project
+// directory. The spec names the blueprint when no argument does, and its
+// project directory is the agent's place in the repository. specDir is "" (the
+// working directory) when there is no spec.
 func resolveConnectBlueprint(cmd *cobra.Command, args []string) (name, specDir string, err error) {
 	if len(args) > 0 {
 		name = args[0]
@@ -194,7 +193,7 @@ func resolveConnectBlueprint(cmd *cobra.Command, args []string) (name, specDir s
 			return "", "", err
 		}
 	}
-	return name, filepath.Dir(specPath), nil
+	return name, specProjectDir(specPath), nil
 }
 
 // resolveConnectTarget turns the flags plus the checkout in dir into the

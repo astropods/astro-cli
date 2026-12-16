@@ -16,11 +16,11 @@ func runExplain(specPath, workingDir string) error {
 		return fmt.Errorf("failed to parse spec: %w", err)
 	}
 
-	specDir := filepath.Dir(specPath)
+	specDir := specProjectDir(specPath)
 	return printExplain(astroSpec, specDir, workingDir)
 }
 
-// resolvePath takes a build context path (relative to the spec file) and returns
+// resolvePath takes a build context path (relative to the project directory) and returns
 // a clean path relative to the working directory.
 func resolvePath(contextPath, specDir, workingDir string) string {
 	if filepath.IsAbs(contextPath) {
