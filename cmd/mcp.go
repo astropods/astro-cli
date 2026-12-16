@@ -42,6 +42,13 @@ Add it to Claude Code:
 	RunE: runMCP,
 }
 
+// viaMCP is the ASTRO_VIA value ast mcp sets on the commands it runs.
+const viaMCP = "mcp"
+
+func runningUnderMCP() bool {
+	return os.Getenv(envvar.Via) == viaMCP
+}
+
 func init() {
 	mcpCmd.Flags().Bool("read-only", false, "Serve only tools that read, never ones that change anything")
 	mcpCmd.Flags().String("account", "", "Run every tool in this account instead of the current one")
@@ -102,6 +109,8 @@ type mcpParam struct {
 	flag       *pflag.Flag
 	required   bool
 	positional bool
+	// max is zero for no cap.
+	max int
 }
 
 type mcpTool struct {
@@ -219,11 +228,21 @@ func buildMCPTool(c *cobra.Command, policy mcpPolicy) (mcpTool, error) {
 			t.hasJSON = true
 			prop.Default = json.RawMessage("true")
 		}
+		limit, capped := policy.intCaps[f.Name]
+		if capped {
+			m := float64(limit.max)
+			prop.Maximum, prop.Description = &m, limit.usage
+		}
 		schema.Properties[f.Name] = prop
-		t.params = append(t.params, mcpParam{name: f.Name, flag: f})
+		t.params = append(t.params, mcpParam{name: f.Name, flag: f, max: limit.max})
 	}
 	c.NonInheritedFlags().VisitAll(addFlag)
 	c.InheritedFlags().VisitAll(addFlag)
+	for name := range policy.intCaps {
+		if prop, ok := schema.Properties[name]; !ok || prop.Type != "integer" {
+			return mcpTool{}, fmt.Errorf("mcp: %s: intCaps names --%s, which isn't an integer flag of the command", key, name)
+		}
+	}
 
 	argSpec := policy.args
 	if argSpec == "" {
@@ -391,6 +410,9 @@ func mcpFlagArgs(p mcpParam, v any) ([]string, error) {
 		if !ok || n != math.Trunc(n) {
 			return nil, errMCPInputType(p.name, "an integer")
 		}
+		if p.max != 0 && n > float64(p.max) {
+			return nil, errMCPInputAboveMax(p.name, p.max)
+		}
 		return []string{flag + strconv.FormatInt(int64(n), 10)}, nil
 	case "float32", "float64":
 		n, ok := v.(float64)
@@ -443,7 +465,7 @@ func (r *mcpExecRunner) run(ctx context.Context, args []string, dir string, time
 	child := exec.CommandContext(ctx, r.executable, args...) //nolint:gosec
 	child.Dir = dir
 	child.Env = append(os.Environ(),
-		envvar.Via+"=mcp",
+		envvar.Via+"="+viaMCP,
 		"NO_COLOR=1",
 	)
 	child.WaitDelay = 5 * time.Second

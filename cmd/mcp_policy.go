@@ -17,6 +17,12 @@ type mcpPolicy struct {
 	args         string
 	timeout      time.Duration
 	excludeFlags []string
+	intCaps      map[string]mcpIntCap
+}
+
+type mcpIntCap struct {
+	max   int
+	usage string
 }
 
 const (
@@ -36,7 +42,7 @@ var mcpPolicies = map[string]mcpPolicy{
 	"agent get":                 {class: mcpRead},
 	"agent history":             {class: mcpRead},
 	"agent list":                {class: mcpRead},
-	"agent logs":                {class: mcpRead, excludeFlags: []string{"tail"}},
+	"agent logs":                {class: mcpRead, excludeFlags: []string{"tail"}, intCaps: map[string]mcpIntCap{"limit": {max: agentLogsMCPLimit, usage: msgLogsLimitUsage(agentLogsMCPLimit)}}},
 	"agent network":             {class: mcpRead},
 	"agent trace":               {class: mcpRead},
 	"agent usage":               {class: mcpRead},

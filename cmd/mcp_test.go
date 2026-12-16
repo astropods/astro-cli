@@ -218,6 +218,15 @@ func TestMCPToolSchemaFromFlags(t *testing.T) {
 	}
 }
 
+func TestMCPToolIntCapsNeedsAnIntegerFlag(t *testing.T) {
+	for _, flag := range []string{"template", "ratio", "missing"} {
+		_, err := buildMCPTool(mcpTestWidgetCmd(t), mcpPolicy{class: mcpRead, intCaps: map[string]mcpIntCap{flag: {max: 10, usage: "capped"}}})
+		require.Error(t, err, "a cap on --%s would advertise a maximum nothing enforces", flag)
+	}
+	_, err := buildMCPTool(mcpTestWidgetCmd(t), mcpPolicy{class: mcpRead, intCaps: map[string]mcpIntCap{"limit": {max: 10, usage: "capped"}}})
+	require.NoError(t, err)
+}
+
 func TestMCPToolArgsOverrideRenamesPositional(t *testing.T) {
 	c := &cobra.Command{Use: "deploy <name>"}
 	c.Flags().String("name", "", "Display name")
@@ -648,4 +657,19 @@ func TestMCPPoliciesClassTheAgentOpsCommands(t *testing.T) {
 			assert.Equal(t, want, policy.class)
 		})
 	}
+}
+
+func TestMCPAgentLogsCapsLimitAtOnePage(t *testing.T) {
+	tool, err := buildMCPTool(agentLogsCmd, mcpPolicies["agent logs"])
+	require.NoError(t, err)
+	limit := mcpSchema(t, tool).Properties["limit"]
+	require.NotNil(t, limit)
+	require.NotNil(t, limit.Maximum, "the schema tells clients the cap")
+	assert.InDelta(t, float64(agentLogsPageLines), *limit.Maximum, 0)
+	assert.Equal(t, msgLogsLimitUsage(agentLogsMCPLimit), limit.Description, "the description states only the cap the schema enforces")
+
+	_, _, err = tool.argv(map[string]any{"name": "my-agent", "limit": float64(agentLogsPageLines)})
+	require.NoError(t, err, "one page is allowed")
+	_, _, err = tool.argv(map[string]any{"name": "my-agent", "limit": float64(agentLogsPageLines + 1)})
+	require.EqualError(t, err, errMCPInputAboveMax("limit", agentLogsPageLines).Error(), "a tool result stays one page")
 }

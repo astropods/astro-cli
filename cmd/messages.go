@@ -1918,6 +1918,10 @@ func errMCPUnknownInput(name string) error {
 	return fmt.Errorf("unknown input %q; see this tool's input schema for the inputs it takes", name)
 }
 
+func errMCPInputAboveMax(name string, maxValue int) error {
+	return fmt.Errorf("input %q must be at most %d", name, maxValue)
+}
+
 func errMCPInputType(name, want string) error {
 	return fmt.Errorf("input %q must be %s", name, want)
 }
@@ -2361,12 +2365,32 @@ func msgLogsCapped(lines int, w logWindow, atMax bool) string {
 	return fmt.Sprintf("Showed the newest %d lines before %s, so older lines since %s may be missing. %s", lines, formatLogEnd(w.End), formatLogTime(w.Start), hint)
 }
 
-func msgLogsCannotPage(lines int) string {
-	return fmt.Sprintf("Showed the newest %d lines. This cluster does not store logs in Loki, so older lines can't be read.", lines)
+func msgNoLogsInPodLog() string {
+	return "No logs found in the window. This cluster keeps only the pod's current log."
 }
 
-func msgLogsInstantSkipped(batch int, at time.Time) string {
-	return fmt.Sprintf("At least %d lines share the time %s, so some lines from that instant may be missing.", batch, formatLogTime(at))
+func msgLogsLimitUsage(maxLines int) string {
+	return fmt.Sprintf("How many of the newest lines to print, up to %d", maxLines)
+}
+
+func msgLogsCannotPage(lines int) string {
+	return fmt.Sprintf("Showed the newest %d lines. This cluster keeps only the pod's current log, so older lines can't be read.", lines)
+}
+
+func msgLogsInstantSkipped(at string) string {
+	return fmt.Sprintf("Some lines at %s are missing: more lines share that instant than one read returns.", at)
+}
+
+func msgNoLogsServerCannotPage() string {
+	return "No logs found in the window among the newest lines this server returned. It can't page logs, so older lines can't be read."
+}
+
+func msgNoLogsRaiseLimit() string {
+	return "No logs found in the window among the newest lines this server returned. Raise --limit to read further back."
+}
+
+func msgLogsServerCannotPage(lines int) string {
+	return fmt.Sprintf("Showed the newest %d lines. This server can't page logs, so older lines can't be read.", lines)
 }
 
 func msgMCPDescriptionWithDefault(usage, def string) string {
@@ -2377,8 +2401,16 @@ func errLogsStoppedEarly(lines int, err error) error {
 	return fmt.Errorf("stopped after the newest %d lines, so older lines in the window are missing: %w", lines, err)
 }
 
-func errLogsPagingStalled(until time.Time) error {
-	return fmt.Errorf("reading logs stopped moving back at %s, so the CLI stopped; please report this", formatLogTime(until))
+func errLogsNoProgress(pages int) error {
+	return fmt.Errorf("the server returned %d pages of logs in a row with no lines, so the CLI stopped; please report this", pages)
+}
+
+func errLogsPagingStalled() error {
+	return errors.New("the server's logs cursor stopped moving back, so the CLI stopped; please report this")
+}
+
+func errLogsServerStoppedPaging() error {
+	return errors.New("the server stopped paging partway through, which happens while it's being updated; try again in a few minutes")
 }
 
 func errLogsLimitWithTail() error {
@@ -2387,10 +2419,6 @@ func errLogsLimitWithTail() error {
 
 func errLogsLimitOutOfRange(limit, maxLines int) error {
 	return fmt.Errorf("--limit must be from 1 to %d, got %d", maxLines, limit)
-}
-
-func msgLogsUntilIgnored() string {
-	return "This cluster ignored --until because it does not store logs in Loki, so these are the pod's newest lines."
 }
 
 func errLogTimeInvalid(flag, value string) error {

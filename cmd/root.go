@@ -116,7 +116,7 @@ func isNoiseCommand(name string) bool {
 // printFirstRunNotice prints the telemetry notice once per install. A child of ast mcp skips it
 // without marking it shown, because its stderr reaches the MCP client, not the person.
 func printFirstRunNotice(w io.Writer) {
-	if os.Getenv(envvar.Via) == "mcp" || !telemetry.EnsureNoticed(buildinfo.BinaryName) {
+	if runningUnderMCP() || !telemetry.EnsureNoticed(buildinfo.BinaryName) {
 		return
 	}
 	fmt.Fprintln(w, msgTelemetryNotice(buildinfo.BinaryName)) //nolint:errcheck,gosec
