@@ -127,6 +127,8 @@ func readLogs(fetch logsFetch, w logWindow, limit, page int) (logPages, error) {
 			empty = 0
 		}
 		switch {
+		case reply.Legacy && reachesBefore(reply.Entries, w.Start):
+			return finish(logsWhole, nil)
 		case reply.Legacy && full && (total < limit || n == page):
 			return finish(logsServerCannotPage, nil)
 		case reply.Legacy && full:
@@ -165,6 +167,13 @@ func logsNote(outcome logsOutcome, lines int, w logWindow, kubernetes, atMax boo
 	default:
 		return msgNoLogsFound(w)
 	}
+}
+
+func reachesBefore(entries []logEntry, start time.Time) bool {
+	return slices.ContainsFunc(entries, func(e logEntry) bool {
+		t, err := time.Parse(time.RFC3339, e.Timestamp)
+		return err == nil && t.Before(start)
+	})
 }
 
 func inWindow(entries []logEntry, w logWindow) []logEntry {

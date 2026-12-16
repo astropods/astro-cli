@@ -210,6 +210,8 @@ func TestReadLogs_AnOlderServersReplyIsJudgedAfterTheWindowFilter(t *testing.T) 
 		{name: "a full reply outside the window leaves nothing and can't page", served: outside, limit: 10, wantOutcome: logsServerCannotPage},
 		{name: "a full reply partly outside the window can't page", served: append(slices.Clone(inside), outside...), limit: 10, wantEntries: inside, wantOutcome: logsServerCannotPage},
 		{name: "a full page inside the window at the limit can't page", served: inside, limit: 2, wantEntries: inside, wantOutcome: logsServerCannotPage},
+		{name: "a full reply that reaches back past the window's start read the whole window", served: []logEntry{{Timestamp: "2026-01-02T14:59:00Z", Message: "before"}, inside[0]}, limit: 10, wantEntries: inside[:1], wantOutcome: logsWhole},
+		{name: "a reply past the window's start is still capped when it holds more than the limit", served: []logEntry{{Timestamp: "2026-01-02T14:59:00Z", Message: "before"}, inside[0], inside[1]}, limit: 1, wantEntries: inside[1:], wantOutcome: logsCapped},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
