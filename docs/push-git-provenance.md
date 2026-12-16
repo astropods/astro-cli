@@ -68,10 +68,11 @@ point. The server accepts nonempty SHA values only when they are 40- or
 Before the build, `ast push` sends the same request body to
 `register?dryrun=true`. The server answers a dry run before reading the body,
 so this adds no server check. It exists for the firewall in front of the
-server: the firewall (Cloudflare) can block a request whose free text (the commit subject,
-AGENT.md) looks like an attack, and the dry run surfaces that before images
-are built and pushed. A blocked request is reported as a firewall block with
-its firewall ID and a suggestion to retry with `--message`, not as a
+server (Cloudflare), which can block a request whose free text (the commit
+subject, AGENT.md, the spec) looks like an attack. Shell commands in backticks,
+such as `` `python -m app` ``, do (astropods/astro#4318). The dry run surfaces
+the block before images are built and pushed. A blocked request is reported as
+a firewall block with its firewall ID and the texts that can cause it, not as a
 permission refusal.
 
 Git provenance is registration metadata only. `ast build` does not collect it,

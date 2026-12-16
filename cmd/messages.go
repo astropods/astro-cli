@@ -530,16 +530,17 @@ func msgFixFirewallBlock(firewallID string) string {
 }
 
 // errRegistrationBlockedByFirewall explains a register call the firewall
-// stopped. The free text in it is the commit message and AGENT.md, and either
-// can set the firewall off (shell commands in backticks do), so the hint names
-// both rather than guessing which.
+// stopped. The free text in it is the commit message, AGENT.md and
+// astropods.yml, and any of them can set the firewall off (shell commands in
+// backticks do), so the hint names all three rather than guessing which. See
+// astropods/astro#4318.
 func errRegistrationBlockedByFirewall(firewallID string) error {
 	return newCLIError(msgFirewallBlockedHeadline(), msgFixRegistrationFirewallBlock(firewallID), nil)
 }
 
 func msgFixRegistrationFirewallBlock(firewallID string) string {
-	return fmt.Sprintf("Text sent with the build, the commit message or AGENT.md, is a common cause. "+
-		"Retry with a short message ('%s push -m \"<short message>\"') or a simpler AGENT.md. "+
+	return fmt.Sprintf("Text sent with the build (the commit message, AGENT.md or astropods.yml) is a common cause. "+
+		"Retry with a short message ('%s push -m \"<short message>\"'), or simplify AGENT.md or astropods.yml. "+
 		"If it's still blocked, send firewall ID %s to Astropods support.",
 		buildinfo.BinaryName, firewallID)
 }
