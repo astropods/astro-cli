@@ -115,15 +115,32 @@ func checkBlueprintPushPermission(ctx context.Context, serverURL string, at Acco
 // commit message and AGENT.md are free text its firewall can take for an
 // attack, and finding that out before the build saves building and pushing
 // images a register call would then refuse.
+//
+// With --verbose it logs the URL and status but not the body: the body is the
+// whole spec and AGENT.md, which the register call doesn't log either.
 func checkRegistrationPayload(ctx context.Context, serverURL, account, token, agentName string, payload map[string]any, verbose bool) error {
 	reqURL := apiPath(serverURL, account, "agents", agentName, "register") + "?dryrun=true"
 	headers := http.Header{"X-Cli-Version": []string{buildinfo.Version}}
-	_, err := apiCallWithHeaders(ctx, http.MethodPost, reqURL, payload, token, headers, verbose, nil)
+	if verbose {
+		fmt.Fprintf(os.Stderr, "%s%s %s%s\n", colorDim, http.MethodPost, reqURL, colorReset) //nolint:errcheck,gosec
+	}
+	status, err := apiCallWithHeaders(ctx, http.MethodPost, reqURL, payload, token, headers, false, nil)
+	if verbose {
+		fmt.Fprintf(os.Stderr, "%s→ %d%s\n", colorDim, status, colorReset) //nolint:errcheck,gosec
+	}
 	var apiErr *apiError
 	if errors.As(err, &apiErr) && apiErr.isFirewallBlock() {
 		return errRegistrationBlockedByFirewall(apiErr.FirewallID)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// Anything but 204 means the server didn't answer this as a dry run: a 201
+	// would be a registered build whose images don't exist yet.
+	if status != http.StatusNoContent {
+		return errRegistrationCheckVerdict(account, agentName, status)
+	}
+	return nil
 }
 
 // blueprintExistenceInfo is the subset of the GET /agents/:account/:name
@@ -626,6 +643,12 @@ func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, r
 		apiErr := newAPIError(resp.StatusCode, body)
 		if apiErr.isFirewallBlock() {
 			return errRegistrationBlockedByFirewall(apiErr.FirewallID)
+		}
+		if apiErr.FirewallID != "" {
+			// Another status from the firewall, such as a 502 when the server
+			// is down: its Error() names the status and keeps the firewall ID,
+			// which summary() leaves out.
+			return apiErr
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
 			return errRegistrationUnauthorized(apiErr.summary())

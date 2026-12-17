@@ -57,8 +57,13 @@ type apiError struct {
 }
 
 // firewallIDPattern finds the request ID on the firewall's HTML error page. The
-// firewall is Cloudflare, whose page reads
+// firewall is Cloudflare, whose block and 5xx pages read
 // "Cloudflare Ray ID: <strong>a6a6879f1e5141ef</strong>".
+//
+// Its challenge page ("Just a moment...") has no such label, only the ID in
+// inline script, so it isn't recognized and its HTML is shown as is. The
+// cf-ray and cf-mitigated response headers would identify it, but
+// newAPIError only sees the status and body.
 var firewallIDPattern = regexp.MustCompile(`Cloudflare Ray ID:\s*(?:<[^>]*>\s*)*([0-9a-f]{8,})`)
 
 // newAPIError builds the error for a non-2xx response. It never fails: a body it

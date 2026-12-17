@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,6 +56,12 @@ func TestNewAPIErrorRecognizesFirewallPages(t *testing.T) {
 			wantErr: "Your access does not grant blueprint:edit.",
 		},
 		{
+			name:    "a challenge page has no labelled firewall ID, so it is shown as text",
+			status:  http.StatusForbidden,
+			body:    "<!DOCTYPE html><html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={cRay:'a6b130719c1b4263'}</script></body></html>",
+			wantErr: "server returned status 403: <!DOCTYPE html><html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={cRay:'a6b130719c1b4263'}</script></body></html>",
+		},
+		{
 			name:    "HTML without a firewall ID is shown as text",
 			status:  http.StatusForbidden,
 			body:    "<html><body>Forbidden</body></html>",
@@ -68,7 +75,9 @@ func TestNewAPIErrorRecognizesFirewallPages(t *testing.T) {
 			assert.Equal(t, tt.wantFirewallID, e.FirewallID)
 			assert.Equal(t, tt.wantFirewall, e.isFirewallBlock())
 			assert.Equal(t, tt.wantErr, e.Error())
-			assert.NotContains(t, e.Error(), "<!DOCTYPE", "the firewall page must never reach the user")
+			if tt.wantFirewallID != "" {
+				assert.NotContains(t, e.Error(), "<!DOCTYPE", "a recognized firewall page must never reach the user")
+			}
 		})
 	}
 }
@@ -102,7 +111,11 @@ func TestRegisterAgentWithServer_FirewallBlockIsOneActionableLine(t *testing.T) 
 // what reached it.
 type firewallServer struct {
 	dryRunBodies []map[string]any
-	registered   bool
+	// registerCalls counts register calls that aren't dry runs, blocked or not.
+	registerCalls int
+	registered    bool
+	// dryRunStatus is what an allowed dry run answers; 204 unless set.
+	dryRunStatus int
 }
 
 func newFirewallServer(t *testing.T, blocked string) *firewallServer {
@@ -119,17 +132,25 @@ func newFirewallServer(t *testing.T, blocked string) *firewallServer {
 		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		dryRun := r.URL.Query().Get("dryrun") == "true"
+		if !dryRun {
+			fs.registerCalls++
+		}
 		if message, _ := body["commit_message"].(string); blocked != "" && strings.Contains(message, blocked) {
 			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(firewallBlockPage))
 			return
 		}
-		if r.URL.Query().Get("dryrun") == "true" {
+		if dryRun {
 			if body != nil {
 				fs.dryRunBodies = append(fs.dryRunBodies, body)
 			}
-			w.WriteHeader(http.StatusNoContent)
+			status := http.StatusNoContent
+			if fs.dryRunStatus != 0 && body != nil {
+				status = fs.dryRunStatus
+			}
+			w.WriteHeader(status)
 			return
 		}
 		fs.registered = true
@@ -145,15 +166,17 @@ func newFirewallServer(t *testing.T, blocked string) *firewallServer {
 
 func TestRunBlueprintPushChecksTheRegistrationBodyBeforeTheBuild(t *testing.T) {
 	tests := []struct {
-		name         string
-		message      string
-		wantErr      string
-		wantRegister bool
+		name              string
+		message           string
+		wantErr           string
+		wantRegister      bool
+		wantRegisterCalls int
 	}{
 		{
-			name:         "a message the firewall lets through registers",
-			message:      "Astropods packaging",
-			wantRegister: true,
+			name:              "a message the firewall lets through registers",
+			message:           "Astropods packaging",
+			wantRegister:      true,
+			wantRegisterCalls: 1,
 		},
 		{
 			name:    "a message the firewall blocks stops at the dry run",
@@ -186,8 +209,64 @@ func TestRunBlueprintPushChecksTheRegistrationBodyBeforeTheBuild(t *testing.T) {
 				assert.Equal(t, "private", body["visibility"])
 			}
 			assert.Equal(t, tt.wantRegister, fs.registered)
+			assert.Equal(t, tt.wantRegisterCalls, fs.registerCalls, "a blocked dry run must stop the push before the register call")
 		})
 	}
+}
+
+// newBlockedPipeline is a pipeline whose commit message the firewall blocks,
+// set up to build for real: nothing has stubbed out Docker.
+func newBlockedPipeline(t *testing.T) *PushPipeline {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	writeAccountTestCredentials(t, accountTestCreds("alice"))
+	p := NewPushPipeline(context.Background(), PushPipelineConfig{
+		Account:      "alice",
+		AgentName:    "daily-driver",
+		RegistryHost: "registry.example.com",
+		Platform:     "linux/amd64",
+	})
+	p.specMap = map[string]any{"spec": "blueprint/v1", "name": "daily-driver", "agent": map[string]any{"image": "test:latest"}}
+	p.gitMetadata = gitmetadata.Metadata{CommitMessage: "runs `python -m app`"}
+	return p
+}
+
+func TestCheckRegistrationStopsThePipelineBeforeTheBuild(t *testing.T) {
+	fs := newFirewallServer(t, "python -m")
+	var progress bytes.Buffer
+	t.Cleanup(redirectProgress(&progress))
+
+	err := newBlockedPipeline(t).CheckRegistration().Build().Push().Register().Err()
+
+	require.EqualError(t, err, errRegistrationBlockedByFirewall(firewallBlockID).Error())
+	assert.NotContains(t, progress.String(), "Building images", "a blocked dry run must stop the push before the build")
+	assert.Zero(t, fs.registerCalls)
+}
+
+func TestCheckRegistrationRefusesANonDryRunAnswer(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	writeAccountTestCredentials(t, accountTestCreds("alice"))
+	fs := newFirewallServer(t, "")
+	fs.dryRunStatus = http.StatusCreated // a server that registered instead of answering the dry run
+
+	p := NewPushPipeline(context.Background(), PushPipelineConfig{Account: "alice", AgentName: "daily-driver", RegistryHost: "registry.example.com"})
+	p.specMap = map[string]any{"spec": "blueprint/v1", "name": "daily-driver", "agent": map[string]any{"image": "test:latest"}}
+
+	err := p.CheckRegistration().Err()
+
+	require.EqualError(t, err, errRegistrationCheckVerdict("alice", "daily-driver", http.StatusCreated).Error())
+}
+
+func TestRegisterAgentWithServer_FirewallPageWithAnotherStatusKeepsTheID(t *testing.T) {
+	refusingServer(t, http.StatusBadGateway, firewallBlockPage)
+
+	err := registerAgentWithServer(context.Background(), pushBaseURL(), "daily-driver", "build-id",
+		"registry.example.com/acme", "spec: blueprint/v1", "", nil, "private", false, true, "acme", gitmetadata.Metadata{})
+
+	require.EqualError(t, err, errRegistrationFailed(errors.New(msgFirewallRefusal(http.StatusBadGateway, firewallBlockID))).Error())
+	explained := explainError(err)
+	assert.Equal(t, msgFixRetryLater(), explained.fix, "a 5xx keeps its retry-later advice")
+	assert.NotContains(t, err.Error(), "<html")
 }
 
 func TestCheckRegistrationSendsTheSpecWithoutSecretDefaults(t *testing.T) {

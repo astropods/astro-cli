@@ -521,6 +521,13 @@ func msgFirewallRefusal(status int, firewallID string) string {
 	return fmt.Sprintf("Astropods answered with status %d (firewall ID %s)", status, firewallID)
 }
 
+func errRegistrationCheckVerdict(account, name string, status int) error {
+	return fmt.Errorf(
+		"could not check the registration of Blueprint %q in account %q: server returned unexpected status %d to a dry run",
+		name, account, status,
+	)
+}
+
 func msgFirewallBlockedHeadline() string {
 	return "Astropods blocked this request"
 }
