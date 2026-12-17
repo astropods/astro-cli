@@ -109,6 +109,40 @@ func checkBlueprintPushPermission(ctx context.Context, serverURL string, at Acco
 	return errBlueprintPushPermissionVerdict(at.Account, agentName, status)
 }
 
+// checkRegistrationPayload sends the register body as a dry run. The server
+// answers a dry run before reading the body, so this checks nothing the
+// permission check didn't. What it adds is the trip through the firewall: the
+// commit message and AGENT.md are free text its firewall can take for an
+// attack, and finding that out before the build saves building and pushing
+// images a register call would then refuse.
+//
+// With --verbose it logs the URL and status but not the body: the body is the
+// whole spec and AGENT.md, which the register call doesn't log either.
+func checkRegistrationPayload(ctx context.Context, serverURL, account, token, agentName string, payload map[string]any, verbose bool) error {
+	reqURL := apiPath(serverURL, account, "agents", agentName, "register") + "?dryrun=true"
+	headers := http.Header{"X-Cli-Version": []string{buildinfo.Version}}
+	if verbose {
+		fmt.Fprintf(os.Stderr, "%s%s %s%s\n", colorDim, http.MethodPost, reqURL, colorReset) //nolint:errcheck,gosec
+	}
+	status, err := apiCallWithHeaders(ctx, http.MethodPost, reqURL, payload, token, headers, false, nil)
+	if verbose {
+		fmt.Fprintf(os.Stderr, "%s→ %d%s\n", colorDim, status, colorReset) //nolint:errcheck,gosec
+	}
+	var apiErr *apiError
+	if errors.As(err, &apiErr) && apiErr.isFirewallBlock() {
+		return errRegistrationBlockedByFirewall(apiErr.FirewallID)
+	}
+	if err != nil {
+		return err
+	}
+	// Anything but 204 means the server didn't answer this as a dry run: a 201
+	// would be a registered build whose images don't exist yet.
+	if status != http.StatusNoContent {
+		return errRegistrationCheckVerdict(account, agentName, status)
+	}
+	return nil
+}
+
 // blueprintExistenceInfo is the subset of the GET /agents/:account/:name
 // response blueprintExists needs to tell a free name from an existing one,
 // and an existing one from an archived one.
@@ -265,11 +299,12 @@ func runPush(ctx context.Context, w, errW io.Writer, at AccountToken, cfg PushPi
 		CollectComponents().
 		ResolveVisibility(). // prompt before any expensive work
 		CollectGitMetadata().
+		LoadReadme().
+		CheckRegistration(). // before the build: a firewall block fails fast
 		Build().
 		Push().
 		TransformSpec().
 		StripSecrets().
-		LoadReadme().
 		UploadReadmeAssets().
 		Register().
 		Err(); err != nil {
@@ -466,16 +501,10 @@ func registerAgentWithServer(ctx context.Context, serverURL, agentName, buildID,
 	return errRegistrationFailed(err)
 }
 
-func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, registry, specContent, readme string, readmeAssets map[string]string, visibility string, verbose bool, skipAuth bool, account string, metadata gitmetadata.Metadata) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	accountName := ""
-	registryParts := strings.Split(registry, "/")
-	if len(registryParts) >= 2 {
-		accountName = registryParts[len(registryParts)-1]
-	}
-
+// registrationPayload is the body of a register call. The dry run in
+// checkRegistrationPayload sends the same body, so a firewall that would stop
+// the real call stops the dry run first, before any image is built.
+func registrationPayload(buildID, registry, specContent, readme string, readmeAssets map[string]string, visibility string, metadata gitmetadata.Metadata) map[string]any {
 	payload := map[string]any{
 		"build_id":     buildID,
 		"registry":     registry,
@@ -499,7 +528,20 @@ func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, r
 	} else if metadata.WorkingTreeStatusKnown {
 		payload["working_tree_dirty"] = false
 	}
+	return payload
+}
 
+func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, registry, specContent, readme string, readmeAssets map[string]string, visibility string, verbose bool, skipAuth bool, account string, metadata gitmetadata.Metadata) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	accountName := ""
+	registryParts := strings.Split(registry, "/")
+	if len(registryParts) >= 2 {
+		accountName = registryParts[len(registryParts)-1]
+	}
+
+	payload := registrationPayload(buildID, registry, specContent, readme, readmeAssets, visibility, metadata)
 	jsonData, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal request: %w", err)
@@ -599,6 +641,15 @@ func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, r
 		}
 
 		apiErr := newAPIError(resp.StatusCode, body)
+		if apiErr.isFirewallBlock() {
+			return errRegistrationBlockedByFirewall(apiErr.FirewallID)
+		}
+		if apiErr.FirewallID != "" {
+			// Another status from the firewall, such as a 502 when the server
+			// is down: its Error() names the status and keeps the firewall ID,
+			// which summary() leaves out.
+			return apiErr
+		}
 		if resp.StatusCode == http.StatusUnauthorized {
 			return errRegistrationUnauthorized(apiErr.summary())
 		}
