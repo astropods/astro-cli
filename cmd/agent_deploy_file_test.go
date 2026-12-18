@@ -144,6 +144,24 @@ func TestDeployFileSendsAVariableFileAsWritten(t *testing.T) {
 	assert.Contains(t, out, "TLS_CERT (file certs/tls.crt)", "the plan names the file, as it names a ref")
 }
 
+func TestDeployFileSendsClearForAClearedVariable(t *testing.T) {
+	fake := setupEnvTest(t)
+	fake.templateVars = map[string]any{"PAGER_KEY": map[string]any{"secret": true}}
+	setDeployFlags(t, "file", writeDeployFileProject(t,
+		"spec: deploy/v1\nenvironments: {main: {variables: {ONCALL_TEAM: {clear: true}, PAGER_KEY: {clear: true}}}}\n"))
+
+	out, err := runWithOutput(t, blueprintDeployCmd, runBlueprintDeploy)
+	require.NoError(t, err, "clearing a secret puts no secret in the file, so it isn't refused like a literal")
+	templates := finalizedTemplates(fake.bodyLog[deployFileTemplatePath])
+	require.Len(t, templates, 1)
+	assert.Equal(t, map[string]any{
+		"ONCALL_TEAM": map[string]any{"clear": true},
+		"PAGER_KEY":   map[string]any{"clear": true},
+	}, templates[0]["variables"], "the server drops a stored value only when the request names the variable with clear")
+	assert.Contains(t, out, "ONCALL_TEAM (clear), PAGER_KEY (clear)", "the plan says which variables the deploy clears")
+	assert.Len(t, fake.bodyLog["POST /api/v1/deploy"], 1)
+}
+
 func TestDeployFileReadsFilesOnlyForTheEnvironmentsItDeploys(t *testing.T) {
 	fake := setupEnvTest(t)
 	setDeployFlags(t, "file", writeDeployFileProject(t, `

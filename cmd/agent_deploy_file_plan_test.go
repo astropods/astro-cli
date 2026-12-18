@@ -49,7 +49,7 @@ func TestBuildDeployPlanComparesEachFieldTheFileSets(t *testing.T) {
     models: { default: claude-opus-4-8 }
     schedules: { nightly: "0 3 * * *" }
     knowledge: { docs: kb-docs-v2 }
-    variables: { LOG_LEVEL: info, API_KEY: { ref: API_KEY } }
+    variables: { LOG_LEVEL: info, API_KEY: { ref: API_KEY }, ONCALL_TEAM: { clear: true } }
     resources:
       agent: { sizing: fixed, cpu: "1", memory: 2Gi }
 `)
@@ -64,7 +64,7 @@ func TestBuildDeployPlanComparesEachFieldTheFileSets(t *testing.T) {
 		{Label: "Model", Key: "default", Before: "claude-sonnet-4-6", After: "claude-opus-4-8"},
 		{Label: "Interfaces", Before: "web, mesh", After: "web"},
 		{Label: "Public", Before: "web off, custom off", After: "web on, custom off"},
-		{Label: "Variables", After: "API_KEY (ref API_KEY), LOG_LEVEL", NotCompared: true},
+		{Label: "Variables", After: "API_KEY (ref API_KEY), LOG_LEVEL, ONCALL_TEAM (clear)", NotCompared: true},
 		{Label: "Schedule", Key: "nightly", Before: "0 3 * * *", After: "0 3 * * *"},
 		{Label: "Knowledge", Key: "docs", Before: "kb-docs", After: "kb-docs-v2"},
 	}, plan.Rows)

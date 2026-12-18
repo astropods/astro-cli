@@ -46,6 +46,7 @@ type deployTemplateInterfaces struct {
 type deployVarInput struct {
 	Value string `json:"value,omitempty"`
 	Ref   string `json:"ref,omitempty"`
+	Clear bool   `json:"clear,omitempty"`
 }
 
 type deployValidationError struct {
