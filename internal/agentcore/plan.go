@@ -11,9 +11,11 @@ package agentcore
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
+	"github.com/astropods/astro-cli/internal/aigateway"
 	spec "github.com/astropods/astro-spec"
 )
 
@@ -63,9 +65,10 @@ type Plan struct {
 	EKS       EKSPatch           `json:"eks"`
 	Rewrites  []EnvRewrite       `json:"envRewrites"`
 	// SecretsNeeded lists the env var names emitted as `@SECRET:` placeholders
-	// (declared secret inputs + cloud-provider credentials). A real deploy must
-	// supply a value for each via --secret/--secrets-file before it will create
-	// the runtime; a dry-run leaves them as placeholders (never values).
+	// (declared secret inputs, cloud-provider credentials, AI Gateway URL and
+	// key). A real deploy must supply a value for each via --secret/--secrets-file
+	// before it will create the runtime; a dry-run leaves them as placeholders
+	// (never values).
 	SecretsNeeded []string `json:"secretsNeeded,omitempty"`
 	Warnings      []string `json:"warnings,omitempty"`
 }
@@ -184,6 +187,14 @@ func Build(s *spec.AstroSpec, opts Options) (*Plan, error) {
 	addComponentEnv(env, secrets, "MODEL", modelComponents(s.Models))
 	addComponentEnv(env, secrets, "KNOWLEDGE", knowledgeComponents(s.Knowledge))
 	addComponentEnv(env, secrets, "", integrationComponents(s.Integrations))
+	if s.UsesGateway() {
+		// A CLI dev key expires, so a runtime gets these from --secret, not a mint.
+		for _, k := range []string{"ASTRO_GATEWAY_URL", "ASTRO_GATEWAY_API_KEY"} {
+			env[k] = "@SECRET:" + k
+			secrets[k] = true
+		}
+		maps.Copy(env, aigateway.ModelEnv(s))
+	}
 
 	p.SecretsNeeded = sortedBoolKeys(secrets)
 	if len(p.SecretsNeeded) > 0 {
@@ -263,6 +274,9 @@ func modelComponents(m map[string]spec.Model) []component {
 	out := make([]component, 0, len(m))
 	for _, name := range sortedKeys(m) {
 		c := m[name]
+		if c.IsGateway() {
+			continue
+		}
 		out = append(out, component{name: name, provider: c.Provider})
 	}
 	return out
