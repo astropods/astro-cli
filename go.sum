@@ -36,6 +36,8 @@ github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 h1:DklsrG3d
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2/go.mod h1:WaHUgvxTVq04UNunO+XhnAqY/wQc+bxr74GqbsZ/Jqw=
 github.com/astropods/astro-spec v0.21.0 h1:yAMnCrnGSmKEXxCDMYPjpLEVAiZMyZqerB69FTAFW2A=
 github.com/astropods/astro-spec v0.21.0/go.mod h1:L2rth/aZsLG5hY56cALhnzGR0QygH/Iu50Xqoupr1TY=
+github.com/astropods/astro-spec v0.21.1-0.20261218112811-e116a4f7c6da h1:m8W/Qbs0pPKUI1Hkh3sw6TBc9unB3EZlqJF8fiTcbCs=
+github.com/astropods/astro-spec v0.21.1-0.20261218112811-e116a4f7c6da/go.mod h1:L2rth/aZsLG5hY56cALhnzGR0QygH/Iu50Xqoupr1TY=
 github.com/atotto/clipboard v0.1.4 h1:EH0zSVneZPSuFR11BlR9YppQTVDbh5+16AmcJi4g1z4=
 github.com/atotto/clipboard v0.1.4/go.mod h1:ZY9tmq7sm5xIbd9bOK4onWV4S6X0u6GY7Vn0Yu86PYI=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=

@@ -306,6 +306,8 @@ func variableNames(vars map[string]deployspec.Variable) string {
 			names = append(names, name+" (ref "+vars[name].Ref+")")
 		case vars[name].File != "":
 			names = append(names, name+" (file "+vars[name].File+")")
+		case vars[name].Clear:
+			names = append(names, name+" (clear)")
 		default:
 			names = append(names, name)
 		}
