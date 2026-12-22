@@ -599,6 +599,9 @@ func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, r
 		}
 
 		apiErr := newAPIError(resp.StatusCode, body)
+		if resp.StatusCode == http.StatusUnauthorized && envTokenModeActive() {
+			return errEnvTokenExpired(apiErr)
+		}
 		if resp.StatusCode == http.StatusUnauthorized {
 			return errRegistrationUnauthorized(apiErr.summary())
 		}

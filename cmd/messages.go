@@ -310,6 +310,34 @@ func errMachineAccountMismatch(requested, bound string) error {
 	)
 }
 
+func errEnvTokenExpired(cause error) error {
+	return newCLIError(
+		fmt.Sprintf("The token in %s has expired", envvar.AccessToken),
+		fmt.Sprintf("The CLI can't renew it. Renew the agent's access token, set %s to the new one, and run the command again.", envvar.AccessToken),
+		cause,
+	)
+}
+
+func errEnvTokenAccountLookup(err error) error {
+	return newCLIError(
+		fmt.Sprintf("The account for the token in %s couldn't be found", envvar.AccessToken),
+		"Run the command again. If it keeps failing, check that the agent or app behind the token is still connected to exactly one account.",
+		err,
+	)
+}
+
+func errAgentTokenNotRecognized() error {
+	return errors.New("the server did not recognize the agent token")
+}
+
+func errEnvTokenAccountMismatch(requested, bound string) error {
+	return newCLIError(
+		fmt.Sprintf("%s is %q, but the token in %s belongs to %q", envvar.Account, requested, envvar.AccessToken, bound),
+		fmt.Sprintf("Set %s to %q, or remove it.", envvar.Account, bound),
+		nil,
+	)
+}
+
 func msgMachineCommandUnsupported() string {
 	return fmt.Sprintf("This command acts for a person, so an app can't run it. Unset %s and run it as yourself after '%s login'.", envvar.ClientID, buildinfo.BinaryName)
 }

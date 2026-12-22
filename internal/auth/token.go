@@ -327,25 +327,9 @@ func (m *TokenManager) forceRefresh(ctx context.Context) (string, error) {
 
 // ParseJWTExpiry extracts the expiry time from a JWT token
 func ParseJWTExpiry(tokenString string) (time.Time, error) {
-	parts := strings.Split(tokenString, ".")
-	if len(parts) != 3 {
-		return time.Time{}, errors.New("invalid JWT format")
-	}
-
-	// Decode the payload (second part)
-	payload := parts[1]
-	// Add padding if needed
-	if pad := len(payload) % 4; pad > 0 {
-		payload += strings.Repeat("=", 4-pad)
-	}
-
-	decoded, err := base64.URLEncoding.DecodeString(payload)
+	decoded, err := decodeJWTPayload(tokenString)
 	if err != nil {
-		// Try standard encoding
-		decoded, err = base64.StdEncoding.DecodeString(payload)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("failed to decode JWT payload: %w", err)
-		}
+		return time.Time{}, err
 	}
 
 	var claims struct {
@@ -360,4 +344,41 @@ func ParseJWTExpiry(tokenString string) (time.Time, error) {
 	}
 
 	return time.Unix(claims.Exp, 0), nil
+}
+
+// LooksLikeAgentToken reports an AuthKit agent token from its unverified claims.
+func LooksLikeAgentToken(tokenString string) bool {
+	decoded, err := decodeJWTPayload(tokenString)
+	if err != nil {
+		return false
+	}
+	var claims struct {
+		Sub        string `json:"sub"`
+		SubProfile string `json:"sub_profile"`
+	}
+	if json.Unmarshal(decoded, &claims) != nil {
+		return false
+	}
+	return claims.SubProfile == "ai_agent" || strings.HasPrefix(claims.Sub, "agent_reg_")
+}
+
+func decodeJWTPayload(tokenString string) ([]byte, error) {
+	parts := strings.Split(tokenString, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("invalid JWT format")
+	}
+
+	payload := parts[1]
+	if pad := len(payload) % 4; pad > 0 {
+		payload += strings.Repeat("=", 4-pad)
+	}
+
+	decoded, err := base64.URLEncoding.DecodeString(payload)
+	if err != nil {
+		decoded, err = base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return nil, fmt.Errorf("failed to decode JWT payload: %w", err)
+		}
+	}
+	return decoded, nil
 }
