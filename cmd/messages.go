@@ -604,9 +604,9 @@ func msgEvalRunQueued(queued, failed, limit int) string {
 	return b.String()
 }
 
-func msgEvalRunTraceQueued(traceID, runID, status, deploymentID string) string {
-	return fmt.Sprintf("Queued evaluation for trace %s (run %s, %s). Check the result with `%s agent trace --id %s -t %s`.",
-		traceID, runID, status, buildinfo.BinaryName, deploymentID, traceID)
+func msgEvalRunTraceQueued(traceID, runID, status, checkCommand string) string {
+	return fmt.Sprintf("Queued evaluation for trace %s (run %s, %s). Check the result with `%s`.",
+		traceID, runID, status, checkCommand)
 }
 
 func errTraceIDRequired() error {
@@ -2459,4 +2459,33 @@ func errLogsSinceTooShort(since time.Duration) error {
 
 func errLogsSinceWithTail() error {
 	return errors.New("--since cannot be used with --tail, which streams from now")
+}
+
+func errAgentExists(name, account string) error {
+	return fmt.Errorf("an agent named %q already exists in account %q", name, account)
+}
+
+func errExternalAgentNotFound(name, account string) error {
+	return fmt.Errorf("no agent %q found in account %q, or you cannot edit it", name, account)
+}
+
+func errAgentKeyNotFound(keyID, agent string) error {
+	return fmt.Errorf("no ingest key %q found for agent %q", keyID, agent)
+}
+
+func msgAgentCreated(name, uid string) string {
+	return fmt.Sprintf("Created agent %s (uid %s). Mint an ingest key with `%s agent keys create %s <key-name>`.",
+		name, uid, buildinfo.BinaryName, name)
+}
+
+func msgAgentNoKeys(agent string) string {
+	return fmt.Sprintf("No ingest keys for %s. Mint one with `%s agent keys create %s <key-name>`.", agent, buildinfo.BinaryName, agent)
+}
+
+func msgAgentKeyCreated(name, id string) string {
+	return fmt.Sprintf("Created key %s (%s). It is shown once. Set these where the agent runs:", name, id)
+}
+
+func msgAgentKeyRevoked(keyID string) string {
+	return fmt.Sprintf("Revoked key %s.", keyID)
 }

@@ -1,0 +1,77 @@
+package cmd
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+
+	"github.com/spf13/cobra"
+
+	"github.com/astropods/astro-cli/internal/buildinfo"
+)
+
+// evalTarget is what an eval command works on: a deployed agent, or an
+// external agent picked with --agent. An external agent has no deployment.
+type evalTarget struct {
+	// Name is the agent name in the account's agent routes.
+	Name string
+	// DeploymentID is empty for an external agent.
+	DeploymentID string
+	// Label is how errors and output name the target.
+	Label string
+}
+
+func (t evalTarget) external() bool { return t.DeploymentID == "" }
+
+// summaryURL is the run-count route: the deployment's, or the agent's own.
+func (t evalTarget) summaryURL(account string) string {
+	if t.external() {
+		return apiPath(evalBaseURL(), account, "agents", t.Name, "evaluations", "summary")
+	}
+	return fmt.Sprintf("%s/api/v1/deployments/%s/evaluations/summary", agentBaseURL(), url.PathEscape(t.DeploymentID))
+}
+
+// checkCommand is the command that shows a trace's evaluation after a run.
+func (t evalTarget) checkCommand(traceID string) string {
+	if t.external() {
+		return fmt.Sprintf("%s eval status --agent %s", buildinfo.BinaryName, t.Name)
+	}
+	return fmt.Sprintf("%s agent trace --id %s -t %s", buildinfo.BinaryName, t.DeploymentID, traceID)
+}
+
+// registerEvalTargetFlags adds the deployment target flags and --agent, and
+// requires one of them.
+func registerEvalTargetFlags(cmd *cobra.Command) {
+	addAgentTargetFlags(cmd)
+	cmd.Flags().String("agent", "", "Name of an external agent, which has no deployment (from "+buildinfo.BinaryName+" agent create)")
+	cmd.MarkFlagsOneRequired(append([]string{"agent"}, agentTargetFlags...)...) //nolint:errcheck,gosec
+	for _, f := range append([]string{"blueprint"}, agentTargetFlags...) {
+		cmd.MarkFlagsMutuallyExclusive("agent", f) //nolint:errcheck,gosec
+	}
+}
+
+func resolveEvalTarget(cmd *cobra.Command, at AccountToken, verbose bool) (evalTarget, error) {
+	if name := flagString(cmd, "agent"); name != "" {
+		return evalTarget{Name: name, Label: name}, nil
+	}
+	dep, err := resolveAgentTarget(cmd, at, verbose)
+	if err != nil {
+		return evalTarget{}, err
+	}
+	return evalTarget{Name: dep.Name, DeploymentID: dep.ID, Label: deploymentLabel(dep)}, nil
+}
+
+// fetchEvalTargetEvaluation reads one trace's evaluation, from the deployment
+// or from the external agent.
+func fetchEvalTargetEvaluation(cmd *cobra.Command, t evalTarget, traceID string, at AccountToken, verbose bool) (*traceEvaluation, int, error) {
+	if !t.external() {
+		return fetchTraceEvaluation(cmd, t.DeploymentID, traceID, at, verbose)
+	}
+	u := apiPath(evalBaseURL(), at.Account, "agents", t.Name, "evaluations", traceID)
+	var resp traceEvaluationResponse
+	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &resp)
+	if err != nil {
+		return nil, status, err
+	}
+	return &resp.Evaluation, status, nil
+}

@@ -444,7 +444,7 @@ func TestEvalRun(t *testing.T) {
 		{name: "single trace", traceID: "trace-abc", statusCode: http.StatusAccepted,
 			body:     map[string]any{"evaluation_run_id": "run-1", "status": "queued"},
 			wantPath: "/agents/testaccount/coach/evaluations/trace-abc", wantBody: map[string]any{"deployment_id": "dep-abc-123"},
-			wantOut: msgEvalRunTraceQueued("trace-abc", "run-1", "queued", "dep-abc-123")},
+			wantOut: msgEvalRunTraceQueued("trace-abc", "run-1", "queued", evalTarget{DeploymentID: "dep-abc-123"}.checkCommand("trace-abc"))},
 		{name: "single trace already running", traceID: "trace-abc", statusCode: http.StatusConflict,
 			body: map[string]any{"error": "evaluation is already running"}, wantErr: errEvalRunAlreadyActive("trace-abc").Error()},
 		{name: "single trace not found", traceID: "trace-abc", statusCode: http.StatusNotFound,

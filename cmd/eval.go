@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -75,19 +74,20 @@ var evalGetCmd = &cobra.Command{
 
 var evalStatusCmd = &cobra.Command{
 	Use:   "status",
-	Short: "Show evaluation progress for a deployment",
-	Long:  "Prints how many of a deployment's traces are queued, in progress, completed, failed, and outdated.",
+	Short: "Show evaluation progress for a deployment or an external agent",
+	Long:  "Prints how many of a deployment's or an external agent's traces are queued, in progress, completed, failed, and outdated.",
 	Args:  agentTargetArgs,
 	RunE:  runEvalStatus,
 }
 
 var evalRunCmd = &cobra.Command{
 	Use:   "run",
-	Short: "Queue evaluations for a deployment's traces",
+	Short: "Queue evaluations for a deployment's or an external agent's traces",
 	Long: "Queues up to 50 recent traces that have not been evaluated or whose last run failed. " +
 		"With --include-outdated, traces evaluated against an older evaluation set also qualify. " +
 		"With --trace-id, queues that one trace even if it already has a current result. " +
-		"Runs finish in the background: check progress with `eval status`.",
+		"Runs finish in the background: check progress with `eval status`. " +
+		"Use --agent <name> for an external agent, which has no deployment.",
 	Args: agentTargetArgs,
 	RunE: runEvalRun,
 }
@@ -114,13 +114,13 @@ func init() {
 	evalPushCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
 	evalValidateCmd.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
 	evalGetCmd.Flags().Bool("json", false, "Print raw JSON output")
-	registerAgentTargetFlags(evalStatusCmd)
+	registerEvalTargetFlags(evalStatusCmd)
 	evalStatusCmd.Flags().Bool("json", false, "Print raw JSON output")
-	registerAgentTargetFlags(evalRunCmd)
+	registerEvalTargetFlags(evalRunCmd)
 	evalRunCmd.Flags().StringP("trace-id", "t", "", "Evaluate this one trace")
 	evalRunCmd.Flags().Bool("include-outdated", false, "Also queue traces evaluated against an older evaluation set")
 	evalRunCmd.Flags().Bool("json", false, "Print raw JSON output")
-	registerAgentTargetFlags(evalReviewCmd)
+	registerEvalTargetFlags(evalReviewCmd)
 	evalReviewCmd.Flags().StringP("trace-id", "t", "", "Trace to review (required)")
 	registerEvalValueFlags(evalReviewCmd)
 	evalReviewCmd.Flags().Bool("update-dataset", false, "Also update the trace's dataset item")
@@ -287,12 +287,12 @@ func runEvalStatus(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	dep, err := resolveAgentTarget(cmd, at, verbose)
+	dep, err := resolveEvalTarget(cmd, at, verbose)
 	if err != nil {
 		return err
 	}
 
-	u := fmt.Sprintf("%s/api/v1/deployments/%s/evaluations/summary", agentBaseURL(), url.PathEscape(dep.ID))
+	u := dep.summaryURL(at.Account)
 	var sum evalSummaryResponse
 	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &sum)
 	if isConcealed(err) {
@@ -300,7 +300,7 @@ func runEvalStatus(cmd *cobra.Command, _ []string) error {
 	}
 	switch status {
 	case http.StatusNotFound:
-		return errAgentDeploymentNotFound(deploymentLabel(dep))
+		return errAgentDeploymentNotFound(dep.Label)
 	case http.StatusServiceUnavailable:
 		return errEvaluationNotConfigured()
 	}
@@ -314,12 +314,12 @@ func runEvalStatus(cmd *cobra.Command, _ []string) error {
 	}
 
 	dim := color.New(color.Faint)
-	dim.Fprintf(w, "Evaluations for %s\n", deploymentLabel(dep)) //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Queued:       %d\n", sum.Queued)           //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  In progress:  %d\n", sum.InProgress)       //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Completed:    %d\n", sum.Completed)        //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Failed:       %d\n", sum.Failed)           //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Outdated:     %d\n", sum.OutdatedCount)    //nolint:errcheck,gosec
+	dim.Fprintf(w, "Evaluations for %s\n", dep.Label)         //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Queued:       %d\n", sum.Queued)        //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  In progress:  %d\n", sum.InProgress)    //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Completed:    %d\n", sum.Completed)     //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Failed:       %d\n", sum.Failed)        //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Outdated:     %d\n", sum.OutdatedCount) //nolint:errcheck,gosec
 	return nil
 }
 
@@ -346,7 +346,7 @@ func runEvalRun(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	dep, err := resolveAgentTarget(cmd, at, verbose)
+	dep, err := resolveEvalTarget(cmd, at, verbose)
 	if err != nil {
 		return err
 	}
@@ -357,11 +357,11 @@ func runEvalRun(cmd *cobra.Command, _ []string) error {
 	return runEvalRunBatch(cmd, dep, includeOutdated, at, verbose)
 }
 
-func runEvalRunBatch(cmd *cobra.Command, dep *agentDeployment, includeOutdated bool, at AccountToken, verbose bool) error {
+func runEvalRunBatch(cmd *cobra.Command, dep evalTarget, includeOutdated bool, at AccountToken, verbose bool) error {
 	u := apiPath(evalBaseURL(), at.Account, "agents", dep.Name, "evaluations")
 	var resp evalRunBatchResponse
 	status, err := apiCall(cmd.Context(), http.MethodPost, u, map[string]any{
-		"deployment_id":         dep.ID,
+		"deployment_id":         dep.DeploymentID,
 		"include_outdated_runs": includeOutdated,
 	}, at.Token, verbose, &resp)
 	if isConcealed(err) {
@@ -369,7 +369,7 @@ func runEvalRunBatch(cmd *cobra.Command, dep *agentDeployment, includeOutdated b
 	}
 	switch status {
 	case http.StatusNotFound:
-		return errAgentDeploymentNotFound(deploymentLabel(dep))
+		return errAgentDeploymentNotFound(dep.Label)
 	case http.StatusServiceUnavailable:
 		return errEvaluationNotConfigured()
 	}
@@ -385,18 +385,18 @@ func runEvalRunBatch(cmd *cobra.Command, dep *agentDeployment, includeOutdated b
 	return nil
 }
 
-func runEvalRunTrace(cmd *cobra.Command, dep *agentDeployment, traceID string, at AccountToken, verbose bool) error {
+func runEvalRunTrace(cmd *cobra.Command, dep evalTarget, traceID string, at AccountToken, verbose bool) error {
 	u := apiPath(evalBaseURL(), at.Account, "agents", dep.Name, "evaluations", traceID)
 	var resp evalRunTraceResponse
 	status, err := apiCall(cmd.Context(), http.MethodPost, u, map[string]any{
-		"deployment_id": dep.ID,
+		"deployment_id": dep.DeploymentID,
 	}, at.Token, verbose, &resp)
 	if isConcealed(err) {
 		return err
 	}
 	switch status {
 	case http.StatusNotFound:
-		return errAgentTraceNotFound(traceID, deploymentLabel(dep))
+		return errAgentTraceNotFound(traceID, dep.Label)
 	case http.StatusConflict:
 		return errEvalRunAlreadyActive(traceID)
 	case http.StatusServiceUnavailable:
@@ -410,7 +410,7 @@ func runEvalRunTrace(cmd *cobra.Command, dep *agentDeployment, traceID string, a
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
 		return writeJSON(w, resp)
 	}
-	fmt.Fprintln(w, msgEvalRunTraceQueued(traceID, resp.EvaluationRunID, resp.Status, dep.ID)) //nolint:errcheck,gosec
+	fmt.Fprintln(w, msgEvalRunTraceQueued(traceID, resp.EvaluationRunID, resp.Status, dep.checkCommand(traceID))) //nolint:errcheck,gosec
 	return nil
 }
 
@@ -420,7 +420,7 @@ type evalOutputValue struct {
 }
 
 type evalReviewRequest struct {
-	DeploymentID          string            `json:"deployment_id"`
+	DeploymentID          string            `json:"deployment_id,omitempty"`
 	EvaluationRef         string            `json:"evaluation_ref"`
 	EvaluationRunID       *string           `json:"evaluation_run_id,omitempty"`
 	EvaluatorOutputs      []evalOutputValue `json:"evaluator_outputs"`
@@ -501,7 +501,7 @@ func runEvalReview(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	dep, err := resolveAgentTarget(cmd, at, verbose)
+	dep, err := resolveEvalTarget(cmd, at, verbose)
 	if err != nil {
 		return err
 	}
@@ -511,15 +511,15 @@ func runEvalReview(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	current, status, err := fetchTraceEvaluation(cmd, dep.ID, traceID, at, verbose)
+	current, status, err := fetchEvalTargetEvaluation(cmd, dep, traceID, at, verbose)
 	if isNotFound(status, err) {
-		return errAgentTraceNotFound(traceID, deploymentLabel(dep))
+		return errAgentTraceNotFound(traceID, dep.Label)
 	}
 	if err != nil {
 		return err
 	}
 	req := evalReviewRequest{
-		DeploymentID:          dep.ID,
+		DeploymentID:          dep.DeploymentID,
 		EvaluationRef:         current.EvaluationRef,
 		EvaluatorOutputs:      evalOutputValues(edits),
 		UpdateDatasetSnapshot: updateDataset,
@@ -536,7 +536,7 @@ func runEvalReview(cmd *cobra.Command, _ []string) error {
 	}
 	switch status {
 	case http.StatusNotFound:
-		return errAgentTraceNotFound(traceID, deploymentLabel(dep))
+		return errAgentTraceNotFound(traceID, dep.Label)
 	case http.StatusConflict:
 		return errEvalReviewConflict(apiErrorMessage(err), traceID)
 	case http.StatusBadRequest:
