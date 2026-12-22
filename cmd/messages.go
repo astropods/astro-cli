@@ -2474,8 +2474,7 @@ func errAgentKeyNotFound(keyID, agent string) error {
 }
 
 func msgAgentCreated(name, uid string) string {
-	return fmt.Sprintf("Created agent %s (uid %s). Mint an ingest key with `%s agent keys create %s <key-name>`.",
-		name, uid, buildinfo.BinaryName, name)
+	return fmt.Sprintf("Created agent %s (uid %s).", name, uid)
 }
 
 func msgAgentNoKeys(agent string) string {

@@ -15,9 +15,9 @@ import (
 
 var agentCreateCmd = &cobra.Command{
 	Use:   "create <name>",
-	Short: "Create an external agent",
-	Long: "Creates an agent with no blueprint, for code that runs outside Astropods. " +
-		"Mint an ingest key for it with `agent keys create`, then run evals with `eval run --agent <name>`.",
+	Short: "Create an agent with no blueprint",
+	Long: "Creates an agent in the account with no blueprint. A blueprint pushed with the same name attaches to it. " +
+		"An agent that runs outside Astropods sends traces with an ingest key from `agent keys create`.",
 	Args: cobra.ExactArgs(1),
 	RunE: runAgentCreate,
 }
