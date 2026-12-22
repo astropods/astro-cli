@@ -56,7 +56,7 @@ var datasetItemsCmd = &cobra.Command{
 var datasetAddCmd = &cobra.Command{
 	Use:   "add <dataset-name>",
 	Short: "Add a trace to a dataset",
-	Long:  "Adds the trace to the dataset as an item, with its current evaluator values. The trace must belong to the dataset's deployment and have an input.",
+	Long:  "Adds the trace to the dataset as an item, with its current evaluator values. The trace must belong to the dataset's deployment or agent and have an input.",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runDatasetAdd,
 }
@@ -92,7 +92,7 @@ var datasetDownloadCmd = &cobra.Command{
 var datasetListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List the account's datasets",
-	Long:  "Lists the account's datasets, newest first, with the blueprint and deployment each one belongs to.",
+	Long:  "Lists the account's datasets, newest first, with the blueprint or agent each one belongs to, and its deployment when it has one.",
 	Args:  cobra.NoArgs,
 	RunE:  runDatasetList,
 }

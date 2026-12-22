@@ -718,7 +718,7 @@ func errDatasetTraceNotFound(traceID, dataset string) error {
 }
 
 func errDatasetAddWrongDeployment(traceID, dataset string) error {
-	return fmt.Errorf("trace %q belongs to a different deployment than dataset %q", traceID, dataset)
+	return fmt.Errorf("trace %q belongs to a different deployment or agent than dataset %q", traceID, dataset)
 }
 
 func errDatasetAddAlreadyAdded(traceID, dataset string) error {
