@@ -61,7 +61,7 @@ func TestEvalTargetExternalAgent(t *testing.T) {
 			wantOut:  msgEvalRunTraceQueued("t1", "run-1", "queued", buildinfo.BinaryName+" eval status --agent bot")},
 		{name: "status reads the agent's own summary", cmd: evalStatusCmd, run: runEvalStatus,
 			status: http.StatusOK, body: map[string]any{"queued": 0, "in_progress": 0, "completed": 2, "failed": 0, "outdated_count": 0},
-			wantPath: "GET /api/v1/agents/testaccount/bot/evaluations/summary", wantOut: "Evaluations for bot"},
+			wantPath: "GET /api/v1/agents/testaccount/bot/evaluations/summary", wantOut: "Evaluations for bot\n  Queued:       0\n  In progress:  0\n  Completed:    2\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,4 +139,15 @@ func TestEvalTargetFlagsRejectMixedTargets(t *testing.T) {
 			assert.NoError(t, cmd.Execute(), "args %v", tc.args)
 		}
 	}
+}
+
+func TestEvalTargetNotFoundNamesTheRightThing(t *testing.T) {
+	assert.Equal(t, errExternalAgentNotFound("bot", "acme"), evalTarget{Name: "bot", Label: "bot"}.notFound("acme"))
+	assert.Equal(t, errAgentDeploymentNotFound("coach-dev"), evalTarget{Name: "coach", DeploymentID: "d1", Label: "coach-dev"}.notFound("acme"))
+
+	serveExternalAgent(t, http.StatusNotFound, map[string]any{"error": "not found"})
+	setCmdFlag(t, evalStatusCmd, "agent", "bot", "")
+	evalStatusCmd.SetOut(&bytes.Buffer{})
+	evalStatusCmd.SetContext(context.Background())
+	require.EqualError(t, runEvalStatus(evalStatusCmd, nil), errExternalAgentNotFound("bot", "testaccount").Error())
 }

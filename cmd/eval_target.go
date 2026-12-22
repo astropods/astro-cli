@@ -23,6 +23,23 @@ type evalTarget struct {
 
 func (t evalTarget) external() bool { return t.DeploymentID == "" }
 
+// notFound is the error for a 404 on the agent's own routes. A deployment's
+// 404 names the deployment, and an external agent has none.
+func (t evalTarget) notFound(account string) error {
+	if t.external() {
+		return errExternalAgentNotFound(t.Name, account)
+	}
+	return errAgentDeploymentNotFound(t.Label)
+}
+
+// query is the deployment filter on the settings routes. An external agent sends none.
+func (t evalTarget) query() string {
+	if t.external() {
+		return ""
+	}
+	return "?" + url.Values{"deployment_id": {t.DeploymentID}}.Encode()
+}
+
 // summaryURL is the run-count route: the deployment's, or the agent's own.
 func (t evalTarget) summaryURL(account string) string {
 	if t.external() {

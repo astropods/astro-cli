@@ -160,7 +160,7 @@ func runAgentKeysCreate(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintln(w, msgAgentKeyCreated(resp.Name, resp.ID)) //nolint:errcheck,gosec
 	if len(resp.OtelEnv) == 0 {
-		fmt.Fprintln(w, resp.Token) //nolint:errcheck,gosec
+		fmt.Fprintf(w, "Key: %s\n", resp.Token) //nolint:errcheck,gosec
 		return nil
 	}
 	keys := make([]string, 0, len(resp.OtelEnv))

@@ -300,7 +300,7 @@ func runEvalStatus(cmd *cobra.Command, _ []string) error {
 	}
 	switch status {
 	case http.StatusNotFound:
-		return errAgentDeploymentNotFound(dep.Label)
+		return dep.notFound(at.Account)
 	case http.StatusServiceUnavailable:
 		return errEvaluationNotConfigured()
 	}
@@ -369,7 +369,7 @@ func runEvalRunBatch(cmd *cobra.Command, dep evalTarget, includeOutdated bool, a
 	}
 	switch status {
 	case http.StatusNotFound:
-		return errAgentDeploymentNotFound(dep.Label)
+		return dep.notFound(at.Account)
 	case http.StatusServiceUnavailable:
 		return errEvaluationNotConfigured()
 	}

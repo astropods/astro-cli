@@ -73,7 +73,7 @@ func TestAgentKeysList(t *testing.T) {
 	}{
 		{name: "lists the keys", status: http.StatusOK,
 			body:    map[string]any{"keys": []any{map[string]any{"id": "k1", "name": "prod", "token_prefix": "astotel_ab", "created_at": "2026-12-08T00:00:00Z"}}},
-			wantOut: "k1  prod  astotel_ab  never"},
+			wantOut: "ID  NAME  PREFIX      LAST USED\nk1  prod  astotel_ab  never\n"},
 		{name: "no keys", status: http.StatusOK, body: map[string]any{"keys": []any{}}, wantOut: msgAgentNoKeys("bot")},
 		{name: "unknown agent", status: http.StatusNotFound, body: map[string]any{"error": "not found"},
 			wantErr: errExternalAgentNotFound("bot", "testaccount").Error()},
@@ -111,4 +111,15 @@ func TestAgentKeysRevoke(t *testing.T) {
 
 	serveExternalAgent(t, http.StatusNotFound, map[string]any{"error": "not found"})
 	require.EqualError(t, runAgentKeysRevoke(agentKeysRevokeCmd, []string{"bot", "k1"}), errAgentKeyNotFound("k1", "bot").Error())
+}
+
+func TestAgentKeysCreateWithoutOtelEnvPrintsTheKey(t *testing.T) {
+	serveExternalAgent(t, http.StatusCreated, map[string]any{"id": "k1", "name": "prod", "token": "astotel_secret"})
+	buf := &bytes.Buffer{}
+	agentKeysCreateCmd.SetOut(buf)
+	agentKeysCreateCmd.SetContext(context.Background())
+
+	require.NoError(t, runAgentKeysCreate(agentKeysCreateCmd, []string{"bot", "prod"}))
+
+	assert.Equal(t, msgAgentKeyCreated("prod", "k1")+"\nKey: astotel_secret\n", buf.String())
 }

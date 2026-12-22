@@ -2462,7 +2462,7 @@ func errLogsSinceWithTail() error {
 }
 
 func errAgentExists(name, account string) error {
-	return fmt.Errorf("an agent named %q already exists in account %q", name, account)
+	return fmt.Errorf("the name %q isn't available in account %q", name, account)
 }
 
 func errExternalAgentNotFound(name, account string) error {

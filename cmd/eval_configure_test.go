@@ -514,3 +514,40 @@ func TestFormatPercentKeepsEveryDecimalPlace(t *testing.T) {
 func TestEvalConfigureRejectsPositionalArgs(t *testing.T) {
 	require.EqualError(t, agentTargetArgs(evalConfigureCmd, []string{"coach"}), errAgentUnexpectedArgument("coach").Error())
 }
+
+func TestEvalConfigureExternalAgentSendsNoDeployment(t *testing.T) {
+	const autoAddPath = "/api/v1/agents/testaccount/bot/evaluations/dataset-auto-add"
+	const autoRunPath = "/api/v1/agents/testaccount/bot/evaluations/auto-run"
+	var requests []string
+	var autoRunBody map[string]any
+	setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		request := r.Method + " " + r.URL.Path
+		if r.URL.RawQuery != "" {
+			request += "?" + r.URL.RawQuery
+		}
+		requests = append(requests, request)
+		switch {
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/auto-run"):
+			_ = json.NewDecoder(r.Body).Decode(&autoRunBody)
+			jsonHandler(http.StatusOK, evalAutoRunSettings{Enabled: true, SampleRate: 0.5, MaxRunsPerDay: evalAutoRunDefaultDailyCap})(w, r)
+		case strings.HasSuffix(r.URL.Path, "/dataset-auto-add"):
+			jsonHandler(http.StatusOK, datasetAutoAddSettings{})(w, r)
+		default:
+			jsonHandler(http.StatusOK, evalAutoRunSettings{})(w, r)
+		}
+	}))
+	evalServerURLOverride = agentServerURLOverride
+	t.Cleanup(func() { evalServerURLOverride = "" })
+	setCmdFlag(t, evalConfigureCmd, "agent", "bot", "")
+	setEvalConfigureFlag(t, "auto-run", "on")
+	setEvalConfigureFlag(t, "auto-run-sample-rate", "0.5")
+	buf := &bytes.Buffer{}
+	evalConfigureCmd.SetOut(buf)
+	evalConfigureCmd.SetContext(context.Background())
+
+	require.NoError(t, runEvalConfigure(evalConfigureCmd, nil))
+
+	assert.Equal(t, []string{"GET " + autoAddPath, "GET " + autoRunPath, "PUT " + autoRunPath}, requests)
+	assert.Equal(t, map[string]any{"deployment_id": "", "sample_rate": 0.5, "max_runs_per_day": float64(evalAutoRunDefaultDailyCap)}, autoRunBody)
+	assert.Contains(t, buf.String(), "Evaluation settings for bot")
+}
