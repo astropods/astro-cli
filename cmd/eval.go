@@ -402,7 +402,7 @@ func runEvalRunBatch(cmd *cobra.Command, dep evalTarget, includeOutdated bool, a
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
 		return writeJSON(w, resp)
 	}
-	fmt.Fprintln(w, msgEvalRunQueued(len(resp.EnqueuedTraceIDs), len(resp.FailedTraceIDs), evalRunBatchLimit)) //nolint:errcheck,gosec
+	fmt.Fprintln(w, msgEvalRunQueued(len(resp.EnqueuedTraceIDs), len(resp.FailedTraceIDs), evalRunBatchLimit, dep.statusCommand())) //nolint:errcheck,gosec
 	return nil
 }
 

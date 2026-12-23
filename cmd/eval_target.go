@@ -49,6 +49,14 @@ func (t evalTarget) summaryURL(account string) string {
 }
 
 // checkCommand is the command that shows a trace's evaluation after a run.
+// statusCommand is the eval status command that finds this target's results.
+func (t evalTarget) statusCommand() string {
+	if t.external() {
+		return "eval status --agent " + t.Name
+	}
+	return "eval status"
+}
+
 func (t evalTarget) checkCommand(traceID string) string {
 	if t.external() {
 		return fmt.Sprintf("%s eval status --agent %s", buildinfo.BinaryName, t.Name)

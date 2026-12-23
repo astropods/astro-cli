@@ -53,7 +53,7 @@ func TestEvalTargetExternalAgent(t *testing.T) {
 			status: http.StatusAccepted, body: map[string]any{"enqueued_trace_ids": []string{"t1"}, "failed_trace_ids": []string{}},
 			wantPath: "POST /api/v1/agents/testaccount/bot/evaluations",
 			wantBody: map[string]any{"deployment_id": "", "include_outdated_runs": false},
-			wantOut:  msgEvalRunQueued(1, 0, evalRunBatchLimit)},
+			wantOut:  msgEvalRunQueued(1, 0, evalRunBatchLimit, "eval status --agent bot")},
 		{name: "run one trace points at eval status", cmd: evalRunCmd, run: runEvalRun, flags: map[string]string{"trace-id": "t1"},
 			status: http.StatusAccepted, body: map[string]any{"evaluation_run_id": "run-1", "status": "queued"},
 			wantPath: "POST /api/v1/agents/testaccount/bot/evaluations/t1",
