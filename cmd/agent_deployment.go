@@ -16,12 +16,6 @@ var agentDeploymentListCmd = &cobra.Command{
 	RunE:  runAgentDeploymentList,
 }
 
-// runAgentDeploymentList is its own func because the MCP policy check treats
-// commands that share a RunE as aliases.
-func runAgentDeploymentList(cmd *cobra.Command, args []string) error {
-	return runAgentList(cmd, args)
-}
-
 func init() {
 	agentCmd.AddCommand(agentDeploymentCmd)
 	agentDeploymentCmd.AddCommand(agentDeploymentListCmd)
