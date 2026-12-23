@@ -53,7 +53,7 @@ func agentBaseURL() string {
 var agentCmd = &cobra.Command{
 	Use:     "agent",
 	Aliases: []string{"agents"},
-	Short:   "Manage deployed agents",
+	Short:   "Manage agents and their deployments",
 }
 
 var agentListCmd = &cobra.Command{

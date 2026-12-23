@@ -124,7 +124,7 @@ func TestBlueprintList(t *testing.T) {
 			name:       "empty account",
 			statusCode: http.StatusOK,
 			body:       map[string]any{"agents": []any{}, "count": 0},
-			wantOut:    "No blueprints",
+			wantOut:    "No agents",
 		},
 		{
 			name:       "json output",
@@ -208,7 +208,7 @@ func TestBlueprintListArchived_Empty(t *testing.T) {
 
 	err := runBlueprintList(blueprintListCmd, nil)
 	require.NoError(t, err)
-	assert.Contains(t, buf.String(), "No archived blueprints")
+	assert.Contains(t, buf.String(), "No archived agents")
 }
 
 func TestBlueprintCreate(t *testing.T) {
@@ -653,4 +653,9 @@ func TestBlueprintPush_InvalidVisibility(t *testing.T) {
 	err := runBlueprintPush(blueprintPushCmd, []string{"my-agent"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--visibility must be")
+}
+
+func TestBlueprintAgentType(t *testing.T) {
+	assert.Equal(t, "external", blueprintAgentType(blueprintItem{}))
+	assert.Equal(t, "hosted", blueprintAgentType(blueprintItem{Versions: []blueprintVersionSummary{{BuildID: "b1"}}}))
 }

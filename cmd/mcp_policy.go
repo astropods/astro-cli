@@ -83,6 +83,7 @@ var mcpPolicies = map[string]mcpPolicy{
 	"whoami":                    {class: mcpRead},
 
 	"agent access set":          {class: mcpWrite},
+	"agent deployment list":     {class: mcpRead},
 	"agent deployment cancel":   {class: mcpWrite},
 	"agent connections revoke":  {class: mcpWrite},
 	"agent pause":               {class: mcpWrite},

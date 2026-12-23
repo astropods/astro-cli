@@ -98,15 +98,15 @@ func ParseVisibility(cmd *cobra.Command) (Visibility, error) {
 var blueprintCmd = &cobra.Command{
 	Use:     "blueprint",
 	Aliases: []string{"bp"},
-	Short:   "Manage agent blueprints",
-	Long:    "Manage agent blueprints as registered, versioned agent definitions on the platform.",
+	Short:   "Manage the blueprints of hosted agents",
+	Long:    "A blueprint is the versioned build definition of a hosted agent. Each agent has at most one blueprint. An external agent has none.",
 	Args:    cobra.NoArgs,
 	RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 }
 
 var blueprintListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List blueprints in the active account",
+	Short: "List agents with their blueprint builds",
 	Args:  cobra.NoArgs,
 	RunE:  runBlueprintList,
 }
@@ -427,9 +427,9 @@ func runBlueprintList(cmd *cobra.Command, _ []string) error {
 
 	if result.Count == 0 {
 		if archived {
-			fmt.Fprintf(w, "%sNo archived blueprints found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
+			fmt.Fprintf(w, "%sNo archived agents found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
 		} else {
-			fmt.Fprintf(w, "%sNo blueprints found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
+			fmt.Fprintf(w, "%sNo agents found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
 		}
 		return nil
 	}
@@ -438,9 +438,9 @@ func runBlueprintList(cmd *cobra.Command, _ []string) error {
 	dim := color.New(color.Faint)
 
 	if archived {
-		dim.Fprintf(w, "%-*s  %-*s  %-10s  %-7s  %-*s  %s\n", tableTimeWidth, "Published", tableBuildWidth, "Build", "Visibility", "Deploys", tableTimeWidth, "Archived", "Name") //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  %-10s  %-8s  %-7s  %-*s  %s\n", tableTimeWidth, "Published", tableBuildWidth, "Build", "Visibility", "Type", "Deploys", tableTimeWidth, "Archived", "Name") //nolint:errcheck,gosec
 	} else {
-		dim.Fprintf(w, "%-*s  %-*s  %-10s  %-7s  %s\n", tableTimeWidth, "Published", tableBuildWidth, "Build", "Visibility", "Deploys", "Name") //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  %-10s  %-8s  %-7s  %s\n", tableTimeWidth, "Published", tableBuildWidth, "Build", "Visibility", "Type", "Deploys", "Name") //nolint:errcheck,gosec
 	}
 	for _, bp := range result.Agents {
 		latest := blueprintLatestVersion(bp.Versions)
@@ -453,7 +453,7 @@ func runBlueprintList(cmd *cobra.Command, _ []string) error {
 		if bp.Metrics != nil {
 			deploys = fmt.Sprintf("%d", bp.Metrics.DeployCount)
 		}
-		dim.Fprintf(w, "%-*s  %-*s  %-10s  %-7s  ", tableTimeWidth, published, tableBuildWidth, buildID, bp.Visibility, deploys) //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  %-10s  %-8s  %-7s  ", tableTimeWidth, published, tableBuildWidth, buildID, bp.Visibility, blueprintAgentType(bp), deploys) //nolint:errcheck,gosec
 		if archived {
 			archivedAt := ""
 			if bp.ArchivedAt != nil {
@@ -464,6 +464,15 @@ func runBlueprintList(cmd *cobra.Command, _ []string) error {
 		cyan.Fprintf(w, "%s\n", bp.Name) //nolint:errcheck,gosec
 	}
 	return nil
+}
+
+// blueprintAgentType says whether an agent has a blueprint. The API has no
+// type field, so a published build is what marks an agent as hosted.
+func blueprintAgentType(bp blueprintItem) string {
+	if len(bp.Versions) > 0 {
+		return "hosted"
+	}
+	return "external"
 }
 
 func printBlueprintNextSteps(w io.Writer) {
