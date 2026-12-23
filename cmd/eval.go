@@ -52,7 +52,7 @@ var evalPushCmd = &cobra.Command{
 	Use:   "push [name]",
 	Short: "Activate the agent's EVALUATION.yaml as its evaluation set",
 	Long: "Reads EVALUATION.yaml (or EVALUATION.yml) beside astropods.yml and activates it as the agent's evaluation set on the server. This does not build or push a container image. " +
-		"With --evaluation <path>, reads that file instead. It needs no astropods.yml, but you must pass the agent's name.",
+		"With --evaluation-file <path>, reads that file instead. It needs no astropods.yml, but you must pass the agent's name.",
 	Args: optionalValidAgentName,
 	RunE: runEvalPush,
 }
@@ -60,7 +60,7 @@ var evalPushCmd = &cobra.Command{
 var evalValidateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Validate EVALUATION.yaml without activating it",
-	Long:  "Reads EVALUATION.yaml (or EVALUATION.yml) beside astropods.yml and validates it locally, without contacting the server. With --evaluation <path>, reads that file instead.",
+	Long:  "Reads EVALUATION.yaml (or EVALUATION.yml) beside astropods.yml and validates it locally, without contacting the server. With --evaluation-file <path>, reads that file instead.",
 	Args:  cobra.NoArgs,
 	RunE:  runEvalValidate,
 }
@@ -114,8 +114,8 @@ func init() {
 	evalCmd.AddCommand(evalReviewCmd)
 	for _, c := range []*cobra.Command{evalPushCmd, evalValidateCmd} {
 		c.Flags().StringP("file", "f", "", "Path to spec file (default: astropods.yml)")
-		c.Flags().String("evaluation", "", "Path to EVALUATION.yaml, for an agent with no astropods.yml")
-		c.MarkFlagsMutuallyExclusive("file", "evaluation") //nolint:errcheck,gosec
+		c.Flags().String("evaluation-file", "", "Path to EVALUATION.yaml, for an agent with no astropods.yml")
+		c.MarkFlagsMutuallyExclusive("file", "evaluation-file") //nolint:errcheck,gosec
 	}
 	evalGetCmd.Flags().Bool("json", false, "Print raw JSON output")
 	registerEvalTargetFlags(evalStatusCmd)
@@ -153,17 +153,17 @@ type evalSummaryResponse struct {
 }
 
 // evalInput is the evaluation document a command reads, and the spec file it
-// sits beside. SpecPath is empty when --evaluation names the document.
+// sits beside. SpecPath is empty when --evaluation-file names the document.
 type evalInput struct {
 	SpecPath       string
 	EvaluationYAML string
 	PromptFiles    map[string]string
 }
 
-// loadEvalInput reads the evaluation document from --evaluation, which needs no
+// loadEvalInput reads the evaluation document from --evaluation-file, which needs no
 // astropods.yml, or from beside the spec file.
 func loadEvalInput(cmd *cobra.Command) (evalInput, error) {
-	if path := flagString(cmd, "evaluation"); path != "" {
+	if path := flagString(cmd, "evaluation-file"); path != "" {
 		doc, prompts, err := loadEvaluationFile(path)
 		return evalInput{EvaluationYAML: doc, PromptFiles: prompts}, err
 	}

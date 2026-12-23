@@ -729,8 +729,8 @@ func evalCmdWithEvaluationFlag(t *testing.T, path string) *cobra.Command {
 	t.Helper()
 	cmd := &cobra.Command{Use: "push"}
 	cmd.Flags().StringP("file", "f", "", "")
-	cmd.Flags().String("evaluation", "", "")
-	require.NoError(t, cmd.Flags().Set("evaluation", path))
+	cmd.Flags().String("evaluation-file", "", "")
+	require.NoError(t, cmd.Flags().Set("evaluation-file", path))
 	cmd.SetContext(context.Background())
 	return cmd
 }
@@ -786,6 +786,6 @@ func TestEvalEvaluationFlagNeedsNoSpecFile(t *testing.T) {
 
 func TestEvalEvaluationFlagIsOnPushAndValidate(t *testing.T) {
 	for _, c := range []*cobra.Command{evalPushCmd, evalValidateCmd} {
-		assert.NotNil(t, c.Flags().Lookup("evaluation"), c.Name())
+		assert.NotNil(t, c.Flags().Lookup("evaluation-file"), c.Name())
 	}
 }
