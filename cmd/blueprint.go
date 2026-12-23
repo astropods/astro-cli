@@ -98,8 +98,8 @@ func ParseVisibility(cmd *cobra.Command) (Visibility, error) {
 var blueprintCmd = &cobra.Command{
 	Use:     "blueprint",
 	Aliases: []string{"bp"},
-	Short:   "Manage agent blueprints",
-	Long:    "Manage agent blueprints as registered, versioned agent definitions on the platform.",
+	Short:   "Manage the blueprints of hosted agents",
+	Long:    "A blueprint is the versioned build definition of a hosted agent. Each agent has at most one blueprint. An external agent has none.",
 	Args:    cobra.NoArgs,
 	RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 }

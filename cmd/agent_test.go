@@ -167,7 +167,7 @@ func TestAgentList(t *testing.T) {
 			name:       "empty account",
 			statusCode: http.StatusOK,
 			body:       map[string]any{"deployments": []any{}, "count": 0},
-			wantOut:    "No deployments",
+			wantOut:    "No agents",
 		},
 		{
 			name:       "json output",
@@ -1055,4 +1055,38 @@ func TestAgentLogsPaging(t *testing.T) {
 			assert.Equal(t, tc.wantErrOut(start), errOut.String())
 		})
 	}
+}
+
+func TestAgentListShowsTypeAndExternalAgents(t *testing.T) {
+	setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := map[string]any{"deployments": []any{map[string]any{
+			"id": "dep-1", "name": "hosted-bp", "display_name": "hosted-bp", "build_id": "abc12345",
+			"status": "Running", "created_at": "2026-01-01T10:00:00Z",
+		}}, "count": 1}
+		if strings.HasSuffix(r.URL.Path, "/agents/testaccount") {
+			body = map[string]any{"count": 2, "agents": []any{
+				map[string]any{"name": "hosted-bp", "versions": []any{map[string]any{"build_id": "abc12345"}}},
+				map[string]any{"name": "ext-agent", "versions": []any{}},
+			}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(body) //nolint:errcheck
+	}))
+	buf := &bytes.Buffer{}
+	agentListCmd.SetOut(buf)
+	agentListCmd.SetContext(context.Background())
+	require.NoError(t, runAgentList(agentListCmd, nil))
+	out := buf.String()
+	assert.Contains(t, out, "Type")
+	assert.Contains(t, out, "hosted")
+	assert.Contains(t, out, "ext-agent")
+	assert.Equal(t, 1, strings.Count(out, "external"), "only the external agent gets the type")
+
+	jsonBuf := &bytes.Buffer{}
+	agentListCmd.SetOut(jsonBuf)
+	require.NoError(t, agentListCmd.Flags().Set("json", "true"))
+	t.Cleanup(func() { agentListCmd.Flags().Set("json", "false") }) //nolint:errcheck
+	require.NoError(t, runAgentList(agentListCmd, nil))
+	assert.Contains(t, jsonBuf.String(), `"external_agents"`)
+	assert.Contains(t, jsonBuf.String(), `"ext-agent"`)
 }

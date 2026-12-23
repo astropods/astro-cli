@@ -53,12 +53,12 @@ func agentBaseURL() string {
 var agentCmd = &cobra.Command{
 	Use:     "agent",
 	Aliases: []string{"agents"},
-	Short:   "Manage deployed agents",
+	Short:   "Manage agents and their deployments",
 }
 
 var agentListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List deployed agents in the active account",
+	Short: "List agents in the active account",
 	RunE:  runAgentList,
 }
 
@@ -392,7 +392,8 @@ func runAgentGet(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runAgentList(cmd *cobra.Command, _ []string) error {
+// runAgentDeploymentList prints deployments only.
+func runAgentDeploymentList(cmd *cobra.Command, _ []string) error {
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {
 		return err
@@ -451,6 +452,82 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 		}
 		dim.Fprintf(w, "%-*s  %-*s  %-*s  ", blueprintW, blueprint, envW, environment, tableIDWidth, d.ID) //nolint:errcheck,gosec
 		cyan.Fprintf(w, "%s\n", d.DisplayName)                                                             //nolint:errcheck,gosec
+	}
+	return nil
+}
+
+type agentListResponse struct {
+	Deployments    []agentDeployment `json:"deployments"`
+	Count          int               `json:"count"`
+	ExternalAgents []string          `json:"external_agents"`
+}
+
+// listExternalAgents returns the names of active agents that have no
+// published build. The API has no type field, so a build is what marks an
+// agent as hosted.
+func listExternalAgents(ctx context.Context, at AccountToken, verbose bool) ([]string, error) {
+	var result listBlueprintsResponse
+	if _, err := apiCall(ctx, http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents"), nil, at.Token, verbose, &result); err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, a := range result.Agents {
+		if len(a.Versions) == 0 {
+			names = append(names, a.Name)
+		}
+	}
+	return names, nil
+}
+
+// runAgentList prints every agent: each deployment of a hosted agent, then
+// the external agents, which have no blueprint or deployment.
+func runAgentList(cmd *cobra.Command, _ []string) error {
+	at, verbose, err := cmdAuth(cmd)
+	if err != nil {
+		return err
+	}
+	deployments, err := listAccountDeployments(cmd.Context(), at, verbose)
+	if err != nil {
+		return err
+	}
+	external, err := listExternalAgents(cmd.Context(), at, verbose)
+	if err != nil {
+		return err
+	}
+
+	w := cmd.OutOrStdout()
+	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
+		return writeJSON(w, agentListResponse{Deployments: deployments.Deployments, Count: deployments.Count, ExternalAgents: external})
+	}
+	if deployments.Count == 0 && len(external) == 0 {
+		fmt.Fprintf(w, "%sNo agents found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
+		return nil
+	}
+
+	cyan := color.New(theme.PrimaryFatihAttr)
+	dim := color.New(color.Faint)
+	statusW, blueprintW, envW := len("Status"), len("Blueprint"), len("Environment")
+	for _, d := range deployments.Deployments {
+		statusW = max(statusW, len(d.Status))
+		blueprintW = max(blueprintW, min(len(d.Name), 20))
+		envW = max(envW, min(len(d.EnvironmentName), 20))
+	}
+	const tableIDWidth = 11
+	const typeW = len("external")
+	dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n", tableTimeWidth, "Deployed", tableBuildWidth, "Build", statusW, "Status", typeW, "Type", blueprintW, "Blueprint", envW, "Environment", tableIDWidth, "ID", "Name") //nolint:errcheck,gosec
+	for _, d := range deployments.Deployments {
+		dim.Fprintf(w, "%-*s  %-*s  ", tableTimeWidth, truncate(d.CreatedAt, tableTimeWidth), tableBuildWidth, truncate(d.BuildID, tableBuildWidth)) //nolint:errcheck,gosec
+		deploymentStatusColor(d.Status).Fprintf(w, "%-*s  ", statusW, d.Status)                                                                      //nolint:errcheck,gosec
+		environment := truncate(d.EnvironmentName, envW)
+		if environment == "" {
+			environment = "—"
+		}
+		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "hosted", blueprintW, truncate(d.Name, blueprintW), envW, environment, tableIDWidth, d.ID) //nolint:errcheck,gosec
+		cyan.Fprintf(w, "%s\n", d.DisplayName)                                                                                                       //nolint:errcheck,gosec
+	}
+	for _, name := range external {
+		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  ", tableTimeWidth, "—", tableBuildWidth, "—", statusW, "—", typeW, "external", blueprintW, "—", envW, "—", tableIDWidth, "—") //nolint:errcheck,gosec
+		cyan.Fprintf(w, "%s\n", name)                                                                                                                                                           //nolint:errcheck,gosec
 	}
 	return nil
 }
