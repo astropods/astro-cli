@@ -139,3 +139,10 @@ func TestAgentKeysRevokeEscapesTheKeyID(t *testing.T) {
 	require.NoError(t, runAgentKeysRevoke(agentKeysRevokeCmd, []string{"bot", "k/../x?y"}))
 	assert.Equal(t, "DELETE /api/v1/agents/testaccount/bot/ingest-keys/k/../x?y", *path)
 }
+
+func TestAgentKeysCreateUnknownAgent(t *testing.T) {
+	serveExternalAgent(t, http.StatusNotFound, map[string]any{"error": "not found"})
+	agentKeysCreateCmd.SetOut(&bytes.Buffer{})
+	agentKeysCreateCmd.SetContext(context.Background())
+	require.EqualError(t, runAgentKeysCreate(agentKeysCreateCmd, []string{"bot", "prod"}), errExternalAgentNotFound("bot", "testaccount").Error())
+}
