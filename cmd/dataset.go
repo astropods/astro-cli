@@ -92,7 +92,7 @@ var datasetDownloadCmd = &cobra.Command{
 var datasetListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List the account's datasets",
-	Long:  "Lists the account's datasets, newest first, with the blueprint or agent each one belongs to, and its deployment when it has one.",
+	Long:  "Lists the account's datasets, newest first, with the agent each one belongs to, and its deployment when it has one.",
 	Args:  cobra.NoArgs,
 	RunE:  runDatasetList,
 }
@@ -174,7 +174,7 @@ func runDatasetList(cmd *cobra.Command, _ []string) error {
 	for i, ds := range result.Datasets {
 		rows[i] = []string{ds.DatasetName, ds.AgentName, ds.DeploymentID}
 	}
-	writeTable(w, []string{"Name", "Blueprint", "Deployment"}, rows)
+	writeTable(w, []string{"Name", "Agent", "Deployment"}, rows)
 
 	if result.Total > offset+len(result.Datasets) {
 		fmt.Fprintf(w, "%s\nShowing %d–%d of %d. Page with --offset %d.%s\n", colorDim, //nolint:errcheck,gosec
@@ -253,7 +253,7 @@ func runDatasetGet(cmd *cobra.Command, args []string) error {
 	accent := color.New(theme.PrimaryFatihAttr)
 	dim := color.New(color.Faint)
 	accent.Fprintf(w, "%s\n", summary.DatasetName)             //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Blueprint:  %s\n", dataset.AgentName)    //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Agent:      %s\n", dataset.AgentName)    //nolint:errcheck,gosec
 	fmt.Fprintf(w, "  Deployment: %s\n", dataset.DeploymentID) //nolint:errcheck,gosec
 	fmt.Fprintf(w, "  Items:      %d\n", summary.ItemCount)    //nolint:errcheck,gosec
 	for _, e := range summary.Evaluators {
