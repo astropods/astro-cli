@@ -59,7 +59,7 @@ func TestDatasetList(t *testing.T) {
 		absent  []string
 	}{
 		{name: "table of datasets", total: 2,
-			wantOut: []string{"Name", "Blueprint", "Deployment", "eval-dep00000001", "sales-bot", "dep00000002"}, absent: []string{"Page with"}},
+			wantOut: []string{"Name", "Agent", "Deployment", "eval-dep00000001", "sales-bot", "dep00000002"}, absent: []string{"Page with"}},
 		{name: "json output", flags: map[string]string{"json": "true"}, total: 2,
 			wantOut: []string{`"dataset_name": "eval-dep00000001"`, `"total": 2`}},
 		{name: "paging hint when more remain", flags: map[string]string{"limit": "2", "offset": "4"}, total: 10,
@@ -180,7 +180,7 @@ func TestDatasetGet(t *testing.T) {
 		wantOut    []string
 	}{
 		{name: "prints the item count and value distribution", listBody: match, getStatus: http.StatusOK,
-			wantOut: []string{"eval-dep00000001", "Blueprint:  support-bot", "Deployment: dep00000001", "Items:      12",
+			wantOut: []string{"eval-dep00000001", "Agent:      support-bot", "Deployment: dep00000001", "Items:      12",
 				"Helpful (helpful)", "true", "8", "false", "4", "Tone (tone)", "No values yet"}},
 		{name: "json output", jsonOutput: true, listBody: match, getStatus: http.StatusOK,
 			wantOut: []string{`"item_count": 12`}},

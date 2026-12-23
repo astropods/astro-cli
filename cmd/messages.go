@@ -125,6 +125,10 @@ func errNoEvaluationFile() error {
 	return fmt.Errorf("%s not found beside astropods.yml", strings.Join(evaluationFilenameAliases, " or "))
 }
 
+func errEvalPushNeedsName() error {
+	return fmt.Errorf("with --evaluation-file there is no astropods.yml to name the agent: pass the agent name, for example `%s eval push <name> --evaluation-file EVALUATION.yaml`", buildinfo.BinaryName)
+}
+
 func errAgentTargetRequired() error {
 	return fmt.Errorf(
 		"required: --name <display-or-blueprint-name> or --id <deployment-id> (from %s agent list; IDs only with --id)",
@@ -588,7 +592,9 @@ func errEvalRunAlreadyActive(traceID string) error {
 	return fmt.Errorf("an evaluation is already running for trace %q", traceID)
 }
 
-func msgEvalRunQueued(queued, failed, limit int) string {
+// msgEvalRunQueued takes the eval status command to point at, since an
+// external agent needs --agent to find its results.
+func msgEvalRunQueued(queued, failed, limit int, statusCmd string) string {
 	if queued == 0 && failed == 0 {
 		return "No traces to evaluate"
 	}
@@ -597,16 +603,16 @@ func msgEvalRunQueued(queued, failed, limit int) string {
 	if failed > 0 {
 		fmt.Fprintf(&b, ", %d failed to queue", failed)
 	}
-	fmt.Fprintf(&b, ". Check progress with `%s eval status`.", buildinfo.BinaryName)
+	fmt.Fprintf(&b, ". Check progress with `%s %s`.", buildinfo.BinaryName, statusCmd)
 	if queued >= limit {
 		fmt.Fprintf(&b, " Up to %d traces run per call, so more may remain: run it again.", limit)
 	}
 	return b.String()
 }
 
-func msgEvalRunTraceQueued(traceID, runID, status, deploymentID string) string {
-	return fmt.Sprintf("Queued evaluation for trace %s (run %s, %s). Check the result with `%s agent trace --id %s -t %s`.",
-		traceID, runID, status, buildinfo.BinaryName, deploymentID, traceID)
+func msgEvalRunTraceQueued(traceID, runID, status, checkCommand string) string {
+	return fmt.Sprintf("Queued evaluation for trace %s (run %s, %s). Check the result with `%s`.",
+		traceID, runID, status, checkCommand)
 }
 
 func errTraceIDRequired() error {
@@ -718,7 +724,7 @@ func errDatasetTraceNotFound(traceID, dataset string) error {
 }
 
 func errDatasetAddWrongDeployment(traceID, dataset string) error {
-	return fmt.Errorf("trace %q belongs to a different deployment than dataset %q", traceID, dataset)
+	return fmt.Errorf("trace %q belongs to a different deployment or agent than dataset %q", traceID, dataset)
 }
 
 func errDatasetAddAlreadyAdded(traceID, dataset string) error {
@@ -2459,4 +2465,36 @@ func errLogsSinceTooShort(since time.Duration) error {
 
 func errLogsSinceWithTail() error {
 	return errors.New("--since cannot be used with --tail, which streams from now")
+}
+
+func errAgentExists(name, account string) error {
+	return fmt.Errorf("the name %q isn't available in account %q", name, account)
+}
+
+func errAgentHasBlueprint(name string) error {
+	return fmt.Errorf("agent %q has a blueprint, and its traces belong to its deployments: use --name %s instead of --agent", name, name)
+}
+
+func errExternalAgentNotFound(name, account string) error {
+	return fmt.Errorf("no agent %q found in account %q, or you cannot edit it", name, account)
+}
+
+func errAgentKeyNotFound(keyID, agent string) error {
+	return fmt.Errorf("no ingest key %q found for agent %q", keyID, agent)
+}
+
+func msgAgentCreated(name, uid string) string {
+	return fmt.Sprintf("Created agent %s (uid %s).", name, uid)
+}
+
+func msgAgentNoKeys(agent string) string {
+	return fmt.Sprintf("No ingest keys for %s. Mint one with `%s agent keys create %s <key-name>`.", agent, buildinfo.BinaryName, agent)
+}
+
+func msgAgentKeyCreated(name, id string) string {
+	return fmt.Sprintf("Created key %s (%s). It is shown once. Set these where the agent runs:", name, id)
+}
+
+func msgAgentKeyRevoked(keyID string) string {
+	return fmt.Sprintf("Revoked key %s.", keyID)
 }

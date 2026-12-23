@@ -420,11 +420,11 @@ func TestEvalRun(t *testing.T) {
 		{name: "batch queues recent traces", statusCode: http.StatusAccepted,
 			body:     map[string]any{"enqueued_trace_ids": ids(3), "failed_trace_ids": []string{}},
 			wantPath: "/agents/testaccount/coach/evaluations", wantBody: map[string]any{"deployment_id": "dep-abc-123", "include_outdated_runs": false},
-			wantOut: msgEvalRunQueued(3, 0, evalRunBatchLimit)},
+			wantOut: msgEvalRunQueued(3, 0, evalRunBatchLimit, "eval status")},
 		{name: "batch reports failures", statusCode: http.StatusAccepted,
 			body:     map[string]any{"enqueued_trace_ids": ids(2), "failed_trace_ids": []string{"bad"}},
 			wantPath: "/agents/testaccount/coach/evaluations", wantBody: map[string]any{"deployment_id": "dep-abc-123", "include_outdated_runs": false},
-			wantOut: msgEvalRunQueued(2, 1, evalRunBatchLimit)},
+			wantOut: msgEvalRunQueued(2, 1, evalRunBatchLimit, "eval status")},
 		{name: "batch at the limit says more may remain", statusCode: http.StatusAccepted,
 			body:     map[string]any{"enqueued_trace_ids": ids(evalRunBatchLimit), "failed_trace_ids": []string{}},
 			wantPath: "/agents/testaccount/coach/evaluations", wantBody: map[string]any{"deployment_id": "dep-abc-123", "include_outdated_runs": false},
@@ -432,11 +432,11 @@ func TestEvalRun(t *testing.T) {
 		{name: "include outdated is sent", includeOutdated: true, statusCode: http.StatusAccepted,
 			body:     map[string]any{"enqueued_trace_ids": ids(1), "failed_trace_ids": []string{}},
 			wantPath: "/agents/testaccount/coach/evaluations", wantBody: map[string]any{"deployment_id": "dep-abc-123", "include_outdated_runs": true},
-			wantOut: msgEvalRunQueued(1, 0, evalRunBatchLimit)},
+			wantOut: msgEvalRunQueued(1, 0, evalRunBatchLimit, "eval status")},
 		{name: "nothing to evaluate", statusCode: http.StatusAccepted,
 			body:     map[string]any{"enqueued_trace_ids": []string{}, "failed_trace_ids": []string{}},
 			wantPath: "/agents/testaccount/coach/evaluations", wantBody: map[string]any{"deployment_id": "dep-abc-123", "include_outdated_runs": false},
-			wantOut: msgEvalRunQueued(0, 0, evalRunBatchLimit)},
+			wantOut: msgEvalRunQueued(0, 0, evalRunBatchLimit, "eval status")},
 		{name: "batch json output", jsonOutput: true, statusCode: http.StatusAccepted,
 			body:     map[string]any{"enqueued_trace_ids": ids(1), "failed_trace_ids": []string{}},
 			wantPath: "/agents/testaccount/coach/evaluations", wantBody: map[string]any{"deployment_id": "dep-abc-123", "include_outdated_runs": false},
@@ -444,7 +444,7 @@ func TestEvalRun(t *testing.T) {
 		{name: "single trace", traceID: "trace-abc", statusCode: http.StatusAccepted,
 			body:     map[string]any{"evaluation_run_id": "run-1", "status": "queued"},
 			wantPath: "/agents/testaccount/coach/evaluations/trace-abc", wantBody: map[string]any{"deployment_id": "dep-abc-123"},
-			wantOut: msgEvalRunTraceQueued("trace-abc", "run-1", "queued", "dep-abc-123")},
+			wantOut: msgEvalRunTraceQueued("trace-abc", "run-1", "queued", evalTarget{DeploymentID: "dep-abc-123"}.checkCommand("trace-abc"))},
 		{name: "single trace already running", traceID: "trace-abc", statusCode: http.StatusConflict,
 			body: map[string]any{"error": "evaluation is already running"}, wantErr: errEvalRunAlreadyActive("trace-abc").Error()},
 		{name: "single trace not found", traceID: "trace-abc", statusCode: http.StatusNotFound,
@@ -723,4 +723,69 @@ func resetStringArrayFlag(t *testing.T, cmd *cobra.Command, name string) {
 	require.NotNil(t, f)
 	require.NoError(t, f.Value.(pflag.SliceValue).Replace(nil))
 	f.Changed = false
+}
+
+func evalCmdWithEvaluationFlag(t *testing.T, path string) *cobra.Command {
+	t.Helper()
+	cmd := &cobra.Command{Use: "push"}
+	cmd.Flags().StringP("file", "f", "", "")
+	cmd.Flags().String("evaluation-file", "", "")
+	require.NoError(t, cmd.Flags().Set("evaluation-file", path))
+	cmd.SetContext(context.Background())
+	return cmd
+}
+
+func TestEvalEvaluationFlagNeedsNoSpecFile(t *testing.T) {
+	dir := writeEvalProject(t, map[string]string{
+		"checks/EVALUATION.yaml": "schema: evaluation/v1\n" +
+			"evaluators:\n" +
+			"  - key: response_quality\n" +
+			"    label: Response quality\n" +
+			"    type: llm\n" +
+			"    prompt_file: quality.md\n" +
+			"    output:\n" +
+			"      type: number\n",
+		"checks/quality.md": "Assess the overall quality of the response.",
+	})
+	path := filepath.Join(dir, "checks", "EVALUATION.yaml")
+	t.Chdir(t.TempDir()) // no astropods.yml here or above
+
+	t.Run("push sends the file and its prompt files to the named agent", func(t *testing.T) {
+		var gotBody map[string]any
+		var gotPath string
+		setupEvalTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+			jsonHandler(http.StatusOK, map[string]any{"evaluation_ref": "agent/abc123"})(w, r)
+		}))
+
+		require.NoError(t, runEvalPush(evalCmdWithEvaluationFlag(t, path), []string{"support-bot"}))
+
+		assert.True(t, strings.HasSuffix(gotPath, "/agents/testaccount/support-bot/evaluation-set"), gotPath)
+		assert.Equal(t, map[string]any{"quality.md": "Assess the overall quality of the response."}, gotBody["prompt_files"])
+	})
+
+	t.Run("push without a name is refused before any request", func(t *testing.T) {
+		setupEvalTest(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("no request expected") }))
+
+		require.EqualError(t, runEvalPush(evalCmdWithEvaluationFlag(t, path), nil), errEvalPushNeedsName().Error())
+	})
+
+	t.Run("validate reads the file", func(t *testing.T) {
+		buf := &bytes.Buffer{}
+		cmd := evalCmdWithEvaluationFlag(t, path)
+		cmd.SetOut(buf)
+
+		require.NoError(t, runEvalValidate(cmd, nil))
+	})
+
+	t.Run("a missing file is an error", func(t *testing.T) {
+		require.Error(t, runEvalValidate(evalCmdWithEvaluationFlag(t, filepath.Join(dir, "none.yaml")), nil))
+	})
+}
+
+func TestEvalEvaluationFlagIsOnPushAndValidate(t *testing.T) {
+	for _, c := range []*cobra.Command{evalPushCmd, evalValidateCmd} {
+		assert.NotNil(t, c.Flags().Lookup("evaluation-file"), c.Name())
+	}
 }
