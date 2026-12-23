@@ -547,7 +547,7 @@ func TestEvalConfigureExternalAgentSendsNoDeployment(t *testing.T) {
 
 	require.NoError(t, runEvalConfigure(evalConfigureCmd, nil))
 
-	assert.Equal(t, []string{"GET " + autoAddPath, "GET " + autoRunPath, "PUT " + autoRunPath}, requests)
+	assert.Equal(t, []string{"GET /api/v1/agents/testaccount/bot", "GET " + autoAddPath, "GET " + autoRunPath, "PUT " + autoRunPath}, requests)
 	assert.Equal(t, map[string]any{"deployment_id": "", "sample_rate": 0.5, "max_runs_per_day": float64(evalAutoRunDefaultDailyCap)}, autoRunBody)
 	assert.Contains(t, buf.String(), "Evaluation settings for bot")
 }
