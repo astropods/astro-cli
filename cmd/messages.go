@@ -126,7 +126,7 @@ func errNoEvaluationFile() error {
 }
 
 func errEvalPushNeedsName() error {
-	return fmt.Errorf("with --evaluation there is no astropods.yml to name the agent: pass the agent name, for example `%s eval push <name> --evaluation EVALUATION.yaml`", buildinfo.BinaryName)
+	return fmt.Errorf("with --evaluation-file there is no astropods.yml to name the agent: pass the agent name, for example `%s eval push <name> --evaluation-file EVALUATION.yaml`", buildinfo.BinaryName)
 }
 
 func errAgentTargetRequired() error {
