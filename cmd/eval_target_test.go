@@ -108,6 +108,7 @@ func TestEvalReviewExternalAgent(t *testing.T) {
 	require.NoError(t, runEvalReview(evalReviewCmd, nil))
 
 	assert.Equal(t, []string{
+		"GET /api/v1/agents/testaccount/bot",
 		"GET /api/v1/agents/testaccount/bot/evaluations/t1",
 		"PUT /api/v1/agents/testaccount/bot/evaluations/t1/human-review",
 	}, calls)
@@ -150,4 +151,15 @@ func TestEvalTargetNotFoundNamesTheRightThing(t *testing.T) {
 	evalStatusCmd.SetOut(&bytes.Buffer{})
 	evalStatusCmd.SetContext(context.Background())
 	require.EqualError(t, runEvalStatus(evalStatusCmd, nil), errExternalAgentNotFound("bot", "testaccount").Error())
+}
+
+func TestEvalTargetAgentFlagRejectsBadAndHostedAgents(t *testing.T) {
+	serveExternalAgent(t, http.StatusOK, map[string]any{"name": "coach", "versions": []any{map[string]any{"build_id": "b1"}}})
+	setCmdFlag(t, evalStatusCmd, "agent", "coach", "")
+	evalStatusCmd.SetOut(&bytes.Buffer{})
+	evalStatusCmd.SetContext(context.Background())
+	require.EqualError(t, runEvalStatus(evalStatusCmd, nil), errAgentHasBlueprint("coach").Error())
+
+	setCmdFlag(t, evalStatusCmd, "agent", "a/b", "")
+	require.ErrorContains(t, runEvalStatus(evalStatusCmd, nil), `agent name "a/b"`)
 }

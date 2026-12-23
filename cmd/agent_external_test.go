@@ -123,3 +123,19 @@ func TestAgentKeysCreateWithoutOtelEnvPrintsTheKey(t *testing.T) {
 
 	assert.Equal(t, msgAgentKeyCreated("prod", "k1")+"\nKey: astotel_secret\n", buf.String())
 }
+
+func TestAgentNameArgsRejectNamesThatChangeTheRoute(t *testing.T) {
+	for _, name := range []string{"a/b", "a?x", "A B", "../x", ""} {
+		assert.Error(t, agentNameArgs(1)(agentCreateCmd, []string{name}), "name %q", name)
+	}
+	assert.NoError(t, agentNameArgs(1)(agentCreateCmd, []string{"my-agent"}))
+	assert.Error(t, agentNameArgs(2)(agentKeysCreateCmd, []string{"my-agent"}), "wrong count")
+}
+
+func TestAgentKeysRevokeEscapesTheKeyID(t *testing.T) {
+	path, _ := serveExternalAgent(t, http.StatusNoContent, nil)
+	agentKeysRevokeCmd.SetOut(&bytes.Buffer{})
+	agentKeysRevokeCmd.SetContext(context.Background())
+	require.NoError(t, runAgentKeysRevoke(agentKeysRevokeCmd, []string{"bot", "k/../x?y"}))
+	assert.Equal(t, "DELETE /api/v1/agents/testaccount/bot/ingest-keys/k/../x?y", *path)
+}

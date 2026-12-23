@@ -2471,6 +2471,10 @@ func errAgentExists(name, account string) error {
 	return fmt.Errorf("the name %q isn't available in account %q", name, account)
 }
 
+func errAgentHasBlueprint(name string) error {
+	return fmt.Errorf("agent %q has a blueprint, and its traces belong to its deployments: use --name %s instead of --agent", name, name)
+}
+
 func errExternalAgentNotFound(name, account string) error {
 	return fmt.Errorf("no agent %q found in account %q, or you cannot edit it", name, account)
 }

@@ -77,6 +77,12 @@ func registerEvalTargetFlags(cmd *cobra.Command) {
 
 func resolveEvalTarget(cmd *cobra.Command, at AccountToken, verbose bool) (evalTarget, error) {
 	if name := flagString(cmd, "agent"); name != "" {
+		if err := validateAgentName(name); err != nil {
+			return evalTarget{}, err
+		}
+		if err := requireExternalAgent(cmd, at, name, verbose); err != nil {
+			return evalTarget{}, err
+		}
 		return evalTarget{Name: name, Label: name}, nil
 	}
 	dep, err := resolveAgentTarget(cmd, at, verbose)
@@ -84,6 +90,24 @@ func resolveEvalTarget(cmd *cobra.Command, at AccountToken, verbose bool) (evalT
 		return evalTarget{}, err
 	}
 	return evalTarget{Name: dep.Name, DeploymentID: dep.ID, Label: deploymentLabel(dep)}, nil
+}
+
+// requireExternalAgent stops --agent on an agent that has a blueprint. Its
+// traces are tagged with its deployments, so the agent routes find none and
+// every command would report zero.
+func requireExternalAgent(cmd *cobra.Command, at AccountToken, name string, verbose bool) error {
+	var agent blueprintItem
+	status, err := apiCall(cmd.Context(), http.MethodGet, apiPath(evalBaseURL(), at.Account, "agents", name), nil, at.Token, verbose, &agent)
+	if status == http.StatusNotFound {
+		return errExternalAgentNotFound(name, at.Account)
+	}
+	if err != nil {
+		return err
+	}
+	if len(agent.Versions) > 0 {
+		return errAgentHasBlueprint(name)
+	}
+	return nil
 }
 
 // fetchEvalTargetEvaluation reads one trace's evaluation, from the deployment
