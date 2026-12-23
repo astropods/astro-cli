@@ -58,7 +58,7 @@ var agentCmd = &cobra.Command{
 
 var agentListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List deployed agents in the active account",
+	Short: "List agents in the active account",
 	RunE:  runAgentList,
 }
 
