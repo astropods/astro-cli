@@ -115,6 +115,40 @@ func TestBuild_CloudProviderSecrets(t *testing.T) {
 	}
 }
 
+func TestBuild_GatewayModelGetsGatewayEnv(t *testing.T) {
+	s := baseSpec()
+	s.Models = map[string]spec.Model{
+		"default": {Provider: "gateway"},
+		"fast":    {Provider: "gateway", Models: []string{"claude-haiku-4-5", "gpt-5-mini"}},
+	}
+	p, err := Build(s, Options{})
+	require.NoError(t, err)
+
+	env := p.AgentCore.Env
+	assert.Equal(t, "@SECRET:ASTRO_GATEWAY_URL", env["ASTRO_GATEWAY_URL"])
+	assert.Equal(t, "@SECRET:ASTRO_GATEWAY_API_KEY", env["ASTRO_GATEWAY_API_KEY"])
+	assert.Equal(t, "claude-sonnet-4-6", env["MODEL_DEFAULT"])
+	assert.Equal(t, "claude-haiku-4-5", env["MODEL_FAST"])
+	assert.NotContains(t, env, "GATEWAY_API_KEY", "gateway is not a cloud provider with its own credential")
+	assert.Equal(t, []string{"ASTRO_GATEWAY_API_KEY", "ASTRO_GATEWAY_URL"}, p.SecretsNeeded)
+
+	unresolved := ResolveSecrets(p, map[string]string{
+		"ASTRO_GATEWAY_URL":     "https://gateway.example",
+		"ASTRO_GATEWAY_API_KEY": "sk-test",
+	})
+	assert.Empty(t, unresolved)
+	assert.Equal(t, "https://gateway.example", env["ASTRO_GATEWAY_URL"])
+}
+
+func TestBuild_DeprecatedGatewayFlagGetsGatewayEnv(t *testing.T) {
+	s := baseSpec()
+	s.Agent.AIGateway = true
+	p, err := Build(s, Options{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ASTRO_GATEWAY_API_KEY", "ASTRO_GATEWAY_URL"}, p.SecretsNeeded)
+	assert.NotContains(t, p.AgentCore.Env, "MODEL_DEFAULT", "no gateway model entry, so the agent picks the model at call time")
+}
+
 func TestBuild_SelfHostedHostRewrite(t *testing.T) {
 	s := baseSpec()
 	s.Knowledge = map[string]spec.Knowledge{"graph": {Provider: "neo4j"}}
