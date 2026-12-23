@@ -592,7 +592,9 @@ func errEvalRunAlreadyActive(traceID string) error {
 	return fmt.Errorf("an evaluation is already running for trace %q", traceID)
 }
 
-func msgEvalRunQueued(queued, failed, limit int) string {
+// msgEvalRunQueued takes the eval status command to point at, since an
+// external agent needs --agent to find its results.
+func msgEvalRunQueued(queued, failed, limit int, statusCmd string) string {
 	if queued == 0 && failed == 0 {
 		return "No traces to evaluate"
 	}
@@ -601,7 +603,7 @@ func msgEvalRunQueued(queued, failed, limit int) string {
 	if failed > 0 {
 		fmt.Fprintf(&b, ", %d failed to queue", failed)
 	}
-	fmt.Fprintf(&b, ". Check progress with `%s eval status`.", buildinfo.BinaryName)
+	fmt.Fprintf(&b, ". Check progress with `%s %s`.", buildinfo.BinaryName, statusCmd)
 	if queued >= limit {
 		fmt.Fprintf(&b, " Up to %d traces run per call, so more may remain: run it again.", limit)
 	}
