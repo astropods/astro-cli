@@ -105,9 +105,13 @@ func init() {
 	secretCmd.PersistentFlags().StringP("blueprint", "b", "", "Blueprint the environment belongs to (default: the name in ./astropods.yml)")
 	secretCreateCmd.Flags().Bool("plain", false, "Store as plaintext instead of an encrypted secret")
 	secretCreateCmd.Flags().String("value", "", "Value to set (skips interactive prompt)")
+	secretCreateCmd.Flags().String("value-from-file", "", "Read the value from a file, such as a PEM key (skips interactive prompt)")
+	secretCreateCmd.MarkFlagsMutuallyExclusive("value", "value-from-file")
 	secretCreateCmd.Flags().Bool("overwrite", false, "Overwrite if the variable already exists")
 	secretCreateCmd.Flags().StringP("description", "d", "", "Optional description for the secret")
 	secretUpdateCmd.Flags().String("value", "", "New value (skips interactive prompt)")
+	secretUpdateCmd.Flags().String("value-from-file", "", "Read the new value from a file, such as a PEM key (skips interactive prompt)")
+	secretUpdateCmd.MarkFlagsMutuallyExclusive("value", "value-from-file")
 	secretUpdateCmd.Flags().Bool("plain", false, "Store as plaintext instead of an encrypted secret")
 	secretUpdateCmd.Flags().StringP("description", "d", "", "Update the description")
 	secretListCmd.Flags().Bool("values", false, "Show variable values")
@@ -296,7 +300,11 @@ func runSecretCreate(cmd *cobra.Command, args []string) error {
 	plain, _ := cmd.Flags().GetBool("plain")
 	overwrite, _ := cmd.Flags().GetBool("overwrite")
 
-	if v, _ := cmd.Flags().GetString("value"); v != "" {
+	v, err := secretValueFromFlags(cmd)
+	if err != nil {
+		return err
+	}
+	if v != "" {
 		return runSecretCreateWithValue(cmd, args, v, plain, overwrite)
 	}
 
@@ -397,6 +405,11 @@ func runSecretCreateWithValue(cmd *cobra.Command, args []string, value string, p
 func runSecretUpdate(cmd *cobra.Command, args []string) error {
 	name := args[0]
 
+	value, err := secretValueFromFlags(cmd)
+	if err != nil {
+		return err
+	}
+
 	scope, verbose, err := secretsAuth(cmd)
 	if err != nil {
 		return err
@@ -414,10 +427,7 @@ func runSecretUpdate(cmd *cobra.Command, args []string) error {
 		isSecret = false
 	}
 
-	var value string
-	if v, _ := cmd.Flags().GetString("value"); v != "" {
-		value = v
-	} else {
+	if value == "" {
 		echoMode := huh.EchoModePassword
 		if !isSecret {
 			echoMode = huh.EchoModeNormal
@@ -456,6 +466,24 @@ func runSecretUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	return runSecretUpdateWithValue(cmd, scope, args, value, isSecret, plain, verbose)
+}
+
+// secretValueFromFlags returns the value from --value or --value-from-file, or ""
+// when neither is set and the command should prompt for it.
+func secretValueFromFlags(cmd *cobra.Command) (string, error) {
+	path, _ := cmd.Flags().GetString("value-from-file")
+	if path == "" {
+		v, _ := cmd.Flags().GetString("value")
+		return v, nil
+	}
+	value, err := readVarFile("--value-from-file", path)
+	if err != nil {
+		return "", err
+	}
+	if value == "" {
+		return "", errValueFromFileEmpty(path)
+	}
+	return value, nil
 }
 
 // fetchVariableMeta returns the status code and metadata for a single variable via GET /:varName.
