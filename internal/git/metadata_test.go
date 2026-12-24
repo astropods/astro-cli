@@ -41,7 +41,7 @@ func TestCollectMetadataReadsCommitFromAContainingRepository(t *testing.T) {
 	metadata := CollectMetadata(nested)
 
 	assert.Equal(t, sha[:len(sha)-1], metadata.CommitSHA)
-	assert.Equal(t, "feat: initial blueprint\n\nCommit body", metadata.CommitMessage)
+	assert.Equal(t, "feat: initial blueprint", metadata.CommitMessage, "only the subject: the body stays local")
 	assert.False(t, metadata.WorkingTreeDirty, "empty nested directories must not make the repository dirty")
 	assert.True(t, metadata.WorkingTreeStatusKnown)
 }

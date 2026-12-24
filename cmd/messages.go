@@ -516,6 +516,46 @@ func errServerStatus(status int, summary string) error {
 	return fmt.Errorf("server returned status %d: %s", status, summary)
 }
 
+// msgFirewallRefusal names a response the firewall sent in the server's place.
+// Its page is HTML meant for a browser, so only the firewall ID is kept.
+func msgFirewallRefusal(status int, firewallID string) string {
+	if status == http.StatusForbidden {
+		return fmt.Sprintf("Astropods blocked this request (firewall ID %s)", firewallID)
+	}
+	return fmt.Sprintf("Astropods answered with status %d (firewall ID %s)", status, firewallID)
+}
+
+func errRegistrationCheckVerdict(account, name string, status int) error {
+	return fmt.Errorf(
+		"could not check the registration of Blueprint %q in account %q: server returned unexpected status %d to a dry run",
+		name, account, status,
+	)
+}
+
+func msgFirewallBlockedHeadline() string {
+	return "Astropods blocked this request"
+}
+
+func msgFixFirewallBlock(firewallID string) string {
+	return fmt.Sprintf("If this keeps happening, send firewall ID %s to Astropods support.", firewallID)
+}
+
+// errRegistrationBlockedByFirewall explains a register call the firewall
+// stopped. The free text in it is the commit message, AGENT.md and
+// astropods.yml, and any of them can set the firewall off (shell commands in
+// backticks do), so the hint names all three rather than guessing which. See
+// astropods/astro#4318.
+func errRegistrationBlockedByFirewall(firewallID string) error {
+	return newCLIError(msgFirewallBlockedHeadline(), msgFixRegistrationFirewallBlock(firewallID), nil)
+}
+
+func msgFixRegistrationFirewallBlock(firewallID string) string {
+	return fmt.Sprintf("Text sent with the build (the commit message, AGENT.md or astropods.yml) is a common cause. "+
+		"Retry with a short message ('%s push -m \"<short message>\"'), or simplify AGENT.md or astropods.yml. "+
+		"If it's still blocked, send firewall ID %s to Astropods support.",
+		buildinfo.BinaryName, firewallID)
+}
+
 func errRegistrationUnauthorized(summary string) error {
 	return newCLIError(msgRequestFailedHeadline(http.StatusUnauthorized), msgFixSignIn(), serverSentence(summary))
 }

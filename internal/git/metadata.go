@@ -31,7 +31,10 @@ func CollectMetadata(dir string, paths ...string) Metadata {
 func collectMetadata(dir string, paths []string, run commandRunner) Metadata {
 	var metadata Metadata
 
-	if output, err := run(dir, "show", "-s", "--format=%H%x00%B", "HEAD"); err == nil {
+	// %s is the subject: the title, without the body. The Builds UI shows only
+	// the title, and a body is free text (commands, paths, cron expressions)
+	// the firewall in front of the server can take for an attack.
+	if output, err := run(dir, "show", "-s", "--format=%H%x00%s", "HEAD"); err == nil {
 		parts := strings.SplitN(output, "\x00", 2)
 		metadata.CommitSHA = strings.TrimSpace(parts[0])
 		if len(parts) == 2 {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -48,7 +49,22 @@ type apiError struct {
 	Message    string
 	Details    string
 	Body       string
+	// FirewallID is set when the body is the firewall's error page rather than
+	// the server's answer: the request stopped at the firewall in front of the
+	// server. It is the ID the firewall gives the request, for support to find
+	// it by.
+	FirewallID string
 }
+
+// firewallIDPattern finds the request ID on the firewall's HTML error page. The
+// firewall is Cloudflare, whose block and 5xx pages read
+// "Cloudflare Ray ID: <strong>a6a6879f1e5141ef</strong>".
+//
+// Its challenge page ("Just a moment...") has no such label, only the ID in
+// inline script, so it isn't recognized and its HTML is shown as is. The
+// cf-ray and cf-mitigated response headers would identify it, but
+// newAPIError only sees the status and body.
+var firewallIDPattern = regexp.MustCompile(`Cloudflare Ray ID:\s*(?:<[^>]*>\s*)*([0-9a-f]{8,})`)
 
 // newAPIError builds the error for a non-2xx response. It never fails: a body it
 // cannot parse is carried through verbatim, because a CLI that swallowed an
@@ -64,8 +80,16 @@ func newAPIError(statusCode int, body []byte) *apiError {
 	}
 	if err := json.Unmarshal(body, &parsed); err == nil {
 		e.Message, e.Code, e.Reason, e.Action, e.Details = parsed.Error, parsed.Code, parsed.Reason, parsed.Action, parsed.Details
+	} else if m := firewallIDPattern.FindSubmatch(body); m != nil {
+		e.FirewallID = string(m[1])
 	}
 	return e
+}
+
+// isFirewallBlock reports a 403 from the firewall: the request never
+// reached the server, so it says nothing about the caller's permissions.
+func (e *apiError) isFirewallBlock() bool {
+	return e != nil && e.FirewallID != "" && e.StatusCode == http.StatusForbidden
 }
 
 // isBillingSuspended reports whether the account was refused for billing.
@@ -118,6 +142,9 @@ func (e *apiError) Error() string {
 			return detail
 		}
 	}
+	if e.FirewallID != "" {
+		return msgFirewallRefusal(e.StatusCode, e.FirewallID)
+	}
 	// An uncoded body keeps the shape scripts match: its details are often a
 	// raw Go error and its error a bare token, neither a sentence on its own.
 	return fmt.Sprintf("server returned status %d: %s", e.StatusCode, e.Body)
@@ -154,8 +181,8 @@ func (e *apiError) summary() string {
 	if detail := e.detailSentence(); detail != "" {
 		return detail
 	}
-	if json.Valid([]byte(e.Body)) {
-		return ""
+	if json.Valid([]byte(e.Body)) || e.FirewallID != "" {
+		return "" // the firewall's page is a whole HTML document; -v prints it
 	}
 	return e.Body
 }

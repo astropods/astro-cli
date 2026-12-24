@@ -45,10 +45,13 @@ type PushPipelineConfig struct {
 //		CollectComponents().
 //		ResolveVisibility().
 //		CollectGitMetadata().
+//		LoadReadme().
+//		CheckRegistration().
 //		Build().
 //		Push().
 //		TransformSpec().
 //		StripSecrets().
+//		UploadReadmeAssets().
 //		Register().
 //		Err()
 type PushPipeline struct {
@@ -290,11 +293,50 @@ func (p *PushPipeline) retagLocal() error {
 // TransformSpec replaces build blocks with image references in the spec map.
 func (p *PushPipeline) TransformSpec() *PushPipeline {
 	return p.step(func() error {
-		registry := fmt.Sprintf("%s/%s", p.cfg.RegistryHost, p.cfg.Account)
-		spec.TransformSpecForRegistry(p.specMap, p.cfg.AgentName, func(imageName string) string {
-			return fmt.Sprintf("%s/%s:%s", registry, imageName, p.tag)
-		})
+		p.transformForRegistry(p.specMap)
 		return nil
+	})
+}
+
+func (p *PushPipeline) registryPath() string {
+	return fmt.Sprintf("%s/%s", p.cfg.RegistryHost, p.cfg.Account)
+}
+
+func (p *PushPipeline) transformForRegistry(specMap map[string]any) {
+	registry := p.registryPath()
+	spec.TransformSpecForRegistry(specMap, p.cfg.AgentName, func(imageName string) string {
+		return fmt.Sprintf("%s/%s:%s", registry, imageName, p.tag)
+	})
+}
+
+// CheckRegistration sends the body Register will send, as a dry run, before
+// anything is built. The spec in it is a copy put through the same
+// TransformSpec and StripSecrets steps, so secret defaults never leave and the
+// text matches the real call. README asset URLs aren't known yet; they're
+// server URLs, not something a firewall flags.
+func (p *PushPipeline) CheckRegistration() *PushPipeline {
+	return p.step(func() error {
+		data, err := yaml.Marshal(p.specMap)
+		if err != nil {
+			return fmt.Errorf("failed to marshal spec: %w", err)
+		}
+		var specCopy map[string]any
+		if err := yaml.Unmarshal(data, &specCopy); err != nil {
+			return fmt.Errorf("failed to copy spec: %w", err)
+		}
+		p.transformForRegistry(specCopy)
+		spec.StripSecretDefaults(specCopy)
+		specContent, err := yaml.Marshal(specCopy)
+		if err != nil {
+			return fmt.Errorf("failed to marshal transformed spec: %w", err)
+		}
+
+		token, err := getAccountToken(p.ctx, p.cfg.Account)
+		if err != nil {
+			return err
+		}
+		payload := registrationPayload(p.tag, p.registryPath(), string(specContent), p.readme, nil, string(p.visibility), p.gitMetadata)
+		return checkRegistrationPayload(p.ctx, pushBaseURL(), p.cfg.Account, token, p.cfg.AgentName, payload, p.cfg.Verbose)
 	})
 }
 
@@ -400,7 +442,7 @@ func (p *PushPipeline) ResolveVisibility() *PushPipeline {
 
 func (p *PushPipeline) Register() *PushPipeline {
 	return p.step(func() error {
-		registryPath := fmt.Sprintf("%s/%s", p.cfg.RegistryHost, p.cfg.Account)
+		registryPath := p.registryPath()
 
 		transformedSpecData, err := yaml.Marshal(p.specMap)
 		if err != nil {
