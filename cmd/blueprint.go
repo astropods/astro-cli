@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -358,6 +359,7 @@ type blueprintMetrics struct {
 }
 
 type blueprintItem struct {
+	UID        string                    `json:"uid,omitempty"`
 	Account    string                    `json:"account"`
 	Name       string                    `json:"name"`
 	Visibility string                    `json:"visibility"`
@@ -365,7 +367,23 @@ type blueprintItem struct {
 	Versions   []blueprintVersionSummary `json:"versions"`
 	Metrics    *blueprintMetrics         `json:"metrics"`
 	DraftCard  *blueprintCard            `json:"draft_card,omitempty"`
+	// AgentType is hosted or external. LastTraceAt is when the agent's ingest
+	// keys last sent traces; the server sends it to account members only.
+	AgentType   string     `json:"agent_type,omitempty"`
+	LastTraceAt *time.Time `json:"last_trace_at,omitempty"`
 }
+
+// external reports whether the agent runs outside Astropods. A server that
+// sends no agent_type is older than the field, so an agent with no build
+// counts as external there, as it did before.
+func (bp blueprintItem) external() bool {
+	if bp.AgentType != "" {
+		return bp.AgentType == agentTypeExternal
+	}
+	return len(bp.Versions) == 0
+}
+
+const agentTypeExternal = "external"
 
 // blueprintEffectiveBody mirrors the client's getBlueprintReadme priority:
 // latest version's agent_card.body > draft_card.body > latest version's readme.
@@ -419,13 +437,20 @@ func runBlueprintList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	// An external agent has no blueprint, so the list leaves it out. Only the
+	// server's agent_type says so: without it a draft looks the same, and
+	// main shows drafts as pending.
+	listed := len(result.Agents)
+	result.Agents = slices.DeleteFunc(result.Agents, func(bp blueprintItem) bool { return bp.AgentType == agentTypeExternal })
+	result.Count -= listed - len(result.Agents)
+
 	w := cmd.OutOrStdout()
 
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
 		return writeJSON(w, result)
 	}
 
-	if result.Count == 0 {
+	if len(result.Agents) == 0 {
 		if archived {
 			fmt.Fprintf(w, "%sNo archived blueprints found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
 		} else {

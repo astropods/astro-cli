@@ -1057,36 +1057,121 @@ func TestAgentLogsPaging(t *testing.T) {
 	}
 }
 
-func TestAgentListShowsTypeAndExternalAgents(t *testing.T) {
-	setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body := map[string]any{"deployments": []any{map[string]any{
-			"id": "dep-1", "name": "hosted-bp", "display_name": "hosted-bp", "build_id": "abc12345",
-			"status": "Running", "created_at": "2026-01-01T10:00:00Z",
-		}}, "count": 1}
-		if strings.HasSuffix(r.URL.Path, "/agents/testaccount") {
-			body = map[string]any{"count": 2, "agents": []any{
-				map[string]any{"name": "hosted-bp", "versions": []any{map[string]any{"build_id": "abc12345"}}},
-				map[string]any{"name": "ext-agent", "versions": []any{}},
-			}}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(body) //nolint:errcheck
-	}))
-	buf := &bytes.Buffer{}
-	agentListCmd.SetOut(buf)
-	agentListCmd.SetContext(context.Background())
-	require.NoError(t, runAgentList(agentListCmd, nil))
-	out := buf.String()
-	assert.Contains(t, out, "Type")
-	assert.Contains(t, out, "hosted")
-	assert.Contains(t, out, "ext-agent")
-	assert.Equal(t, 1, strings.Count(out, "external"), "only the external agent gets the type")
+func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
+	recent := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	old := time.Now().Add(-72 * time.Hour).UTC().Truncate(time.Second)
+	deployments := map[string]any{"deployments": []any{map[string]any{
+		"id": "dep-1", "name": "hosted-bp", "display_name": "hosted-bp", "build_id": "abc12345",
+		"status": "Running", "created_at": "2026-01-01T10:00:00Z",
+	}}, "count": 1}
+	typed := map[string]any{"count": 5, "agents": []any{
+		map[string]any{"name": "hosted-bp", "agent_type": "hosted", "versions": []any{map[string]any{"build_id": "abc12345"}}},
+		map[string]any{"name": "hosted-draft", "agent_type": "hosted", "versions": []any{}},
+		map[string]any{"name": "ext-new", "agent_type": "external", "versions": []any{}},
+		map[string]any{"name": "ext-active", "agent_type": "external", "versions": []any{}, "last_trace_at": recent.Format(time.RFC3339)},
+		map[string]any{"name": "ext-idle", "agent_type": "external", "versions": []any{}, "last_trace_at": old.Format(time.RFC3339)},
+	}}
+	untyped := map[string]any{"count": 2, "agents": []any{
+		map[string]any{"name": "hosted-bp", "versions": []any{map[string]any{"build_id": "abc12345"}}},
+		map[string]any{"name": "ext-new", "versions": []any{}},
+	}}
 
-	jsonBuf := &bytes.Buffer{}
-	agentListCmd.SetOut(jsonBuf)
-	require.NoError(t, agentListCmd.Flags().Set("json", "true"))
-	t.Cleanup(func() { agentListCmd.Flags().Set("json", "false") }) //nolint:errcheck
-	require.NoError(t, runAgentList(agentListCmd, nil))
-	assert.Contains(t, jsonBuf.String(), `"external_agents"`)
-	assert.Contains(t, jsonBuf.String(), `"ext-agent"`)
+	cases := []struct {
+		name         string
+		agents       map[string]any
+		wantExternal []externalAgent
+	}{
+		{
+			name:   "reads agent_type and last_trace_at",
+			agents: typed,
+			wantExternal: []externalAgent{
+				{Name: "ext-new", UID: "uid-ext-new", Status: externalStatusWaiting},
+				{Name: "ext-active", UID: "uid-ext-active", Status: externalStatusActive, LastTraceAt: &recent},
+				{Name: "ext-idle", UID: "uid-ext-idle", Status: externalStatusIdle, LastTraceAt: &old},
+			},
+		},
+		{
+			name:         "an older server with no agent_type: an agent with no build is external",
+			agents:       untyped,
+			wantExternal: []externalAgent{{Name: "ext-new", UID: "uid-ext-new", Status: externalStatusWaiting}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var detailReads []string
+			setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body any = deployments
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/agents/testaccount"):
+					body = tc.agents
+				case strings.HasPrefix(r.URL.Path, "/api/v1/agents/testaccount/"):
+					name := strings.TrimPrefix(r.URL.Path, "/api/v1/agents/testaccount/")
+					detailReads = append(detailReads, name)
+					body = map[string]any{"name": name, "uid": "uid-" + name}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(body) //nolint:errcheck
+			}))
+
+			buf := &bytes.Buffer{}
+			agentListCmd.SetOut(buf)
+			agentListCmd.SetContext(context.Background())
+			require.NoError(t, runAgentList(agentListCmd, nil))
+			out := buf.String()
+			assert.Contains(t, out, "Type")
+			assert.Contains(t, out, "hosted-bp")
+			assert.NotContains(t, out, "hosted-draft", "a hosted agent with no deployment is not external")
+			var wantReads []string
+			for _, a := range tc.wantExternal {
+				wantReads = append(wantReads, a.Name)
+				assert.Contains(t, out, a.UID)
+				assert.Contains(t, out, externalAgentStatusLabel(a, time.Now()))
+			}
+			assert.Equal(t, len(tc.wantExternal), strings.Count(out, "external"), "only the external agents get the type")
+			assert.Equal(t, wantReads, detailReads, "reads only the external agents, once each, for the uid")
+
+			jsonBuf := &bytes.Buffer{}
+			agentListCmd.SetOut(jsonBuf)
+			require.NoError(t, agentListCmd.Flags().Set("json", "true"))
+			t.Cleanup(func() { agentListCmd.Flags().Set("json", "false") }) //nolint:errcheck
+			require.NoError(t, runAgentList(agentListCmd, nil))
+			var got agentListResponse
+			require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &got))
+			assert.Equal(t, wantReads, got.ExternalAgents, "external_agents keeps the names")
+			require.Len(t, got.ExternalAgentDetails, len(tc.wantExternal))
+			for i, want := range tc.wantExternal {
+				gotAgent := got.ExternalAgentDetails[i]
+				assert.Equal(t, want.Name, gotAgent.Name)
+				assert.Equal(t, want.UID, gotAgent.UID)
+				assert.Equal(t, want.Status, gotAgent.Status)
+				if want.LastTraceAt == nil {
+					assert.Nil(t, gotAgent.LastTraceAt)
+				} else {
+					require.NotNil(t, gotAgent.LastTraceAt)
+					assert.True(t, want.LastTraceAt.Equal(*gotAgent.LastTraceAt))
+				}
+			}
+		})
+	}
+}
+
+func TestExternalAgentStatusLabel(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { t := now.Add(-d); return &t }
+	cases := []struct {
+		name       string
+		lastTrace  *time.Time
+		wantStatus string
+		wantLabel  string
+	}{
+		{name: "no trace yet", wantStatus: externalStatusWaiting, wantLabel: msgExternalAgentWaiting},
+		{name: "a trace in the last day", lastTrace: at(2 * time.Hour), wantStatus: externalStatusActive, wantLabel: msgExternalAgentLastTrace("2 hours ago")},
+		{name: "no trace for a day or more", lastTrace: at(72 * time.Hour), wantStatus: externalStatusIdle, wantLabel: msgExternalAgentLastTrace("3 days ago")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.wantStatus, externalAgentStatus(tc.lastTrace, now))
+			assert.Equal(t, tc.wantLabel, externalAgentStatusLabel(externalAgent{LastTraceAt: tc.lastTrace}, now))
+		})
+	}
 }

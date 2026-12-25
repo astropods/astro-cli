@@ -2498,3 +2498,11 @@ func msgAgentKeyCreated(name, id string) string {
 func msgAgentKeyRevoked(keyID string) string {
 	return fmt.Sprintf("Revoked key %s.", keyID)
 }
+
+// msgExternalAgentWaiting is the agent list status of an external agent that
+// has sent no trace yet.
+const msgExternalAgentWaiting = "waiting for first trace"
+
+func msgExternalAgentLastTrace(ago string) string {
+	return "last trace " + ago
+}

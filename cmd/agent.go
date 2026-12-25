@@ -456,27 +456,91 @@ func runAgentDeploymentList(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-type agentListResponse struct {
-	Deployments    []agentDeployment `json:"deployments"`
-	Count          int               `json:"count"`
-	ExternalAgents []string          `json:"external_agents"`
+// externalAgent is one external agent in agent list. Status is waiting
+// (no trace yet), active (a trace in the last day) or idle, as on the web
+// app's agent card.
+type externalAgent struct {
+	Name        string     `json:"name"`
+	UID         string     `json:"uid"`
+	Status      string     `json:"status"`
+	LastTraceAt *time.Time `json:"last_trace_at,omitempty"`
 }
 
-// listExternalAgents returns the names of active agents that have no
-// published build. The API has no type field, so a build is what marks an
-// agent as hosted.
-func listExternalAgents(ctx context.Context, at AccountToken, verbose bool) ([]string, error) {
+const (
+	externalStatusWaiting = "waiting"
+	externalStatusActive  = "active"
+	externalStatusIdle    = "idle"
+)
+
+// externalAgentActiveWindow matches the web app's agent card: an agent with a
+// trace in the last day is active, and idle after that.
+const externalAgentActiveWindow = 24 * time.Hour
+
+func externalAgentStatus(lastTraceAt *time.Time, now time.Time) string {
+	switch {
+	case lastTraceAt == nil:
+		return externalStatusWaiting
+	case now.Sub(*lastTraceAt) < externalAgentActiveWindow:
+		return externalStatusActive
+	default:
+		return externalStatusIdle
+	}
+}
+
+// externalAgentStatusLabel is the Status cell of an external agent: when its
+// last trace came, or that it waits for the first one.
+func externalAgentStatusLabel(a externalAgent, now time.Time) string {
+	if a.LastTraceAt == nil {
+		return msgExternalAgentWaiting
+	}
+	return msgExternalAgentLastTrace(lastUsedLabel(a.LastTraceAt, now))
+}
+
+func externalStatusColor(status string) *color.Color {
+	switch status {
+	case externalStatusActive:
+		return color.New(color.FgGreen)
+	case externalStatusWaiting:
+		return color.New(color.FgYellow)
+	default:
+		return color.New(color.Faint)
+	}
+}
+
+type agentListResponse struct {
+	Deployments []agentDeployment `json:"deployments"`
+	Count       int               `json:"count"`
+	// ExternalAgents keeps the names for scripts that read them;
+	// ExternalAgentDetails adds each one's uid, status and last trace.
+	ExternalAgents       []string        `json:"external_agents"`
+	ExternalAgentDetails []externalAgent `json:"external_agent_details"`
+}
+
+// listExternalAgents returns the account's active external agents, from the
+// agent_type and last_trace_at of the agent list. The list has no uid, so it
+// reads each external agent once for it.
+func listExternalAgents(ctx context.Context, at AccountToken, verbose bool, now time.Time) ([]externalAgent, error) {
 	var result listBlueprintsResponse
 	if _, err := apiCall(ctx, http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents"), nil, at.Token, verbose, &result); err != nil {
 		return nil, err
 	}
-	names := []string{}
+	agents := []externalAgent{}
 	for _, a := range result.Agents {
-		if len(a.Versions) == 0 {
-			names = append(names, a.Name)
+		if !a.external() {
+			continue
 		}
+		var detail blueprintItem
+		if _, err := apiCall(ctx, http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents", a.Name), nil, at.Token, verbose, &detail); err != nil {
+			return nil, err
+		}
+		agents = append(agents, externalAgent{
+			Name:        a.Name,
+			UID:         detail.UID,
+			Status:      externalAgentStatus(a.LastTraceAt, now),
+			LastTraceAt: a.LastTraceAt,
+		})
 	}
-	return names, nil
+	return agents, nil
 }
 
 // runAgentList prints every agent: each deployment of a hosted agent, then
@@ -490,14 +554,19 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	external, err := listExternalAgents(cmd.Context(), at, verbose)
+	now := time.Now()
+	external, err := listExternalAgents(cmd.Context(), at, verbose, now)
 	if err != nil {
 		return err
 	}
 
 	w := cmd.OutOrStdout()
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
-		return writeJSON(w, agentListResponse{Deployments: deployments.Deployments, Count: deployments.Count, ExternalAgents: external})
+		names := make([]string, 0, len(external))
+		for _, a := range external {
+			names = append(names, a.Name)
+		}
+		return writeJSON(w, agentListResponse{Deployments: deployments.Deployments, Count: deployments.Count, ExternalAgents: names, ExternalAgentDetails: external})
 	}
 	if deployments.Count == 0 && len(external) == 0 {
 		fmt.Fprintf(w, "%sNo agents found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
@@ -506,15 +575,18 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 
 	cyan := color.New(theme.PrimaryFatihAttr)
 	dim := color.New(color.Faint)
-	statusW, blueprintW, envW := len("Status"), len("Blueprint"), len("Environment")
+	statusW, blueprintW, envW, idW := len("Status"), len("Blueprint"), len("Environment"), 11
 	for _, d := range deployments.Deployments {
 		statusW = max(statusW, len(d.Status))
 		blueprintW = max(blueprintW, min(len(d.Name), 20))
 		envW = max(envW, min(len(d.EnvironmentName), 20))
 	}
-	const tableIDWidth = 11
+	for _, a := range external {
+		statusW = max(statusW, len(externalAgentStatusLabel(a, now)))
+		idW = max(idW, len(a.UID))
+	}
 	const typeW = len("external")
-	dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n", tableTimeWidth, "Deployed", tableBuildWidth, "Build", statusW, "Status", typeW, "Type", blueprintW, "Blueprint", envW, "Environment", tableIDWidth, "ID", "Name") //nolint:errcheck,gosec
+	dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n", tableTimeWidth, "Deployed", tableBuildWidth, "Build", statusW, "Status", typeW, "Type", blueprintW, "Blueprint", envW, "Environment", idW, "ID", "Name") //nolint:errcheck,gosec
 	for _, d := range deployments.Deployments {
 		dim.Fprintf(w, "%-*s  %-*s  ", tableTimeWidth, truncate(d.CreatedAt, tableTimeWidth), tableBuildWidth, truncate(d.BuildID, tableBuildWidth)) //nolint:errcheck,gosec
 		deploymentStatusColor(d.Status).Fprintf(w, "%-*s  ", statusW, d.Status)                                                                      //nolint:errcheck,gosec
@@ -522,12 +594,16 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 		if environment == "" {
 			environment = "—"
 		}
-		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "hosted", blueprintW, truncate(d.Name, blueprintW), envW, environment, tableIDWidth, d.ID) //nolint:errcheck,gosec
-		cyan.Fprintf(w, "%s\n", d.DisplayName)                                                                                                       //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "hosted", blueprintW, truncate(d.Name, blueprintW), envW, environment, idW, d.ID) //nolint:errcheck,gosec
+		cyan.Fprintf(w, "%s\n", d.DisplayName)                                                                                              //nolint:errcheck,gosec
 	}
-	for _, name := range external {
-		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  ", tableTimeWidth, "—", tableBuildWidth, "—", statusW, "—", typeW, "external", blueprintW, "—", envW, "—", tableIDWidth, "—") //nolint:errcheck,gosec
-		cyan.Fprintf(w, "%s\n", name)                                                                                                                                                           //nolint:errcheck,gosec
+	// An external agent has no deployment, build, blueprint or environment.
+	// Its ID is the agent's uid.
+	for _, a := range external {
+		dim.Fprintf(w, "%-*s  %-*s  ", tableTimeWidth, "—", tableBuildWidth, "—")                             //nolint:errcheck,gosec
+		externalStatusColor(a.Status).Fprintf(w, "%-*s  ", statusW, externalAgentStatusLabel(a, now))         //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "external", blueprintW, "—", envW, "—", idW, a.UID) //nolint:errcheck,gosec
+		cyan.Fprintf(w, "%s\n", a.Name)                                                                       //nolint:errcheck,gosec
 	}
 	return nil
 }

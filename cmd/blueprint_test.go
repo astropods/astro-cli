@@ -89,9 +89,10 @@ func TestBlueprintList(t *testing.T) {
 				"versions":   []any{map[string]any{"build_id": "abc12345", "published_at": "2026-01-01T00:00:00"}},
 				"metrics":    map[string]any{"deploy_count": 5, "lifetime_messages": 200},
 			},
-			map[string]any{"name": "agent-two", "visibility": "public", "versions": []any{}, "metrics": nil},
+			map[string]any{"name": "agent-two", "visibility": "public", "versions": []any{}, "metrics": nil, "agent_type": "hosted"},
+			map[string]any{"name": "ext-agent", "visibility": "private", "versions": []any{}, "metrics": nil, "agent_type": "external"},
 		},
-		"count": 2,
+		"count": 3,
 	}
 
 	cases := []struct {
@@ -101,6 +102,7 @@ func TestBlueprintList(t *testing.T) {
 		jsonOutput bool
 		wantErr    bool
 		wantOut    string
+		notWant    string
 	}{
 		{
 			name:       "shows published_at and build_id",
@@ -113,6 +115,36 @@ func TestBlueprintList(t *testing.T) {
 			statusCode: http.StatusOK,
 			body:       payload,
 			wantOut:    "pending",
+		},
+		{
+			name:       "hides external agents",
+			statusCode: http.StatusOK,
+			body:       payload,
+			notWant:    "ext-agent",
+		},
+		{
+			name:       "keeps an agent with no build when the server sends no agent_type",
+			statusCode: http.StatusOK,
+			body: map[string]any{"count": 1, "agents": []any{
+				map[string]any{"name": "draft-agent", "versions": []any{}},
+			}},
+			wantOut: "draft-agent",
+		},
+		{
+			name:       "only external agents",
+			statusCode: http.StatusOK,
+			body: map[string]any{"count": 1, "agents": []any{
+				map[string]any{"name": "ext-agent", "versions": []any{}, "agent_type": "external"},
+			}},
+			wantOut: "No blueprints",
+		},
+		{
+			name:       "json output leaves external agents out of agents and count",
+			statusCode: http.StatusOK,
+			body:       payload,
+			jsonOutput: true,
+			wantOut:    `"count": 2`,
+			notWant:    "ext-agent",
 		},
 		{
 			name:       "shows deploy count",
@@ -158,6 +190,9 @@ func TestBlueprintList(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				assert.Contains(t, buf.String(), tc.wantOut)
+				if tc.notWant != "" {
+					assert.NotContains(t, buf.String(), tc.notWant)
+				}
 			}
 		})
 	}
