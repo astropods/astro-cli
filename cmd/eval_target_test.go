@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -118,27 +119,37 @@ func TestEvalReviewExternalAgent(t *testing.T) {
 
 func TestEvalTargetFlagsRejectMixedTargets(t *testing.T) {
 	cases := []struct {
-		args    []string
-		wantErr bool
+		args []string
+		// wantErr is the exact error. noTarget expects cobra's "one required" error.
+		wantErr  error
+		noTarget bool
 	}{
-		{args: []string{}, wantErr: true},
-		{args: []string{"--agent", "bot", "--name", "coach"}, wantErr: true},
-		{args: []string{"--agent", "bot", "--id", "d1"}, wantErr: true},
-		{args: []string{"--agent", "bot", "-b", "coach"}, wantErr: true},
+		{args: []string{}, noTarget: true},
+		{args: []string{"--agent", "bot", "--name", "coach"}, wantErr: errEvalAgentWithDeploymentFlag("name")},
+		{args: []string{"--name", "coach", "--agent", "bot"}, wantErr: errEvalAgentWithDeploymentFlag("name")},
+		{args: []string{"--agent", "bot", "--id", "d1"}, wantErr: errEvalAgentWithDeploymentFlag("id")},
+		{args: []string{"--agent", "bot", "--env", "dev"}, wantErr: errEvalAgentWithDeploymentFlag("env")},
+		{args: []string{"--agent", "bot", "-b", "coach"}, wantErr: errEvalAgentWithDeploymentFlag("blueprint")},
 		{args: []string{"--agent", "bot"}},
 		{args: []string{"--name", "coach"}},
 	}
 	for _, tc := range cases {
-		cmd := &cobra.Command{Use: "x", RunE: func(*cobra.Command, []string) error { return nil }}
-		registerEvalTargetFlags(cmd)
-		cmd.SetArgs(tc.args)
-		cmd.SetOut(&bytes.Buffer{})
-		cmd.SetErr(&bytes.Buffer{})
-		if tc.wantErr {
-			assert.Error(t, cmd.Execute(), "args %v", tc.args)
-		} else {
-			assert.NoError(t, cmd.Execute(), "args %v", tc.args)
-		}
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			cmd := &cobra.Command{Use: "x", RunE: func(*cobra.Command, []string) error { return nil }}
+			registerEvalTargetFlags(cmd)
+			cmd.SetArgs(tc.args)
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			err := cmd.Execute()
+			switch {
+			case tc.noTarget:
+				assert.ErrorContains(t, err, "at least one of the flags")
+			case tc.wantErr != nil:
+				assert.Equal(t, tc.wantErr, err)
+			default:
+				assert.NoError(t, err)
+			}
+		})
 	}
 }
 
