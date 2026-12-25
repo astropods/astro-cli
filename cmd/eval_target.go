@@ -68,7 +68,7 @@ func (t evalTarget) checkCommand(traceID string) string {
 // requires one of them.
 func registerEvalTargetFlags(cmd *cobra.Command) {
 	addAgentTargetFlags(cmd)
-	cmd.Flags().String("agent", "", "Name of an external agent, which has no deployment (from "+buildinfo.BinaryName+" agent create)")
+	cmd.Flags().String("agent", "", "Name of an agent with no deployment: an external agent (from "+buildinfo.BinaryName+" agent create), or one whose blueprint is not deployed")
 	cmd.MarkFlagsOneRequired(append([]string{"agent"}, agentTargetFlags...)...) //nolint:errcheck,gosec
 	for _, f := range append([]string{"blueprint"}, agentTargetFlags...) {
 		cmd.MarkFlagsMutuallyExclusive("agent", f) //nolint:errcheck,gosec
@@ -80,7 +80,7 @@ func resolveEvalTarget(cmd *cobra.Command, at AccountToken, verbose bool) (evalT
 		if err := validateAgentName(name); err != nil {
 			return evalTarget{}, err
 		}
-		if err := requireExternalAgent(cmd, at, name, verbose); err != nil {
+		if err := requireNoDeployment(cmd, at, name, verbose); err != nil {
 			return evalTarget{}, err
 		}
 		return evalTarget{Name: name, Label: name}, nil
@@ -92,10 +92,11 @@ func resolveEvalTarget(cmd *cobra.Command, at AccountToken, verbose bool) (evalT
 	return evalTarget{Name: dep.Name, DeploymentID: dep.ID, Label: deploymentLabel(dep)}, nil
 }
 
-// requireExternalAgent stops --agent on an agent that has a blueprint. Its
-// traces are tagged with its deployments, so the agent routes find none and
-// every command would report zero.
-func requireExternalAgent(cmd *cobra.Command, at AccountToken, name string, verbose bool) error {
+// requireNoDeployment stops --agent on an agent that has a deployment. A
+// deployment's traces are tagged with the deployment, so the agent routes find
+// none and every command would report zero. An agent with a blueprint and no
+// deployment sends its traces with an ingest key, so --agent reads them.
+func requireNoDeployment(cmd *cobra.Command, at AccountToken, name string, verbose bool) error {
 	var agent blueprintItem
 	status, err := apiCall(cmd.Context(), http.MethodGet, apiPath(evalBaseURL(), at.Account, "agents", name), nil, at.Token, verbose, &agent)
 	if status == http.StatusNotFound {
@@ -104,8 +105,16 @@ func requireExternalAgent(cmd *cobra.Command, at AccountToken, name string, verb
 	if err != nil {
 		return err
 	}
-	if len(agent.Versions) > 0 {
-		return errAgentHasBlueprint(name)
+	// An agent with no build cannot have a deployment.
+	if len(agent.Versions) == 0 {
+		return nil
+	}
+	deployments, err := listAccountDeployments(cmd.Context(), at, verbose)
+	if err != nil {
+		return err
+	}
+	if hasDeployment(deployments.Deployments, name) {
+		return errAgentHasDeployment(name)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -89,9 +90,10 @@ func TestBlueprintList(t *testing.T) {
 				"versions":   []any{map[string]any{"build_id": "abc12345", "published_at": "2026-01-01T00:00:00"}},
 				"metrics":    map[string]any{"deploy_count": 5, "lifetime_messages": 200},
 			},
-			map[string]any{"name": "agent-two", "visibility": "public", "versions": []any{}, "metrics": nil},
+			map[string]any{"name": "agent-two", "visibility": "public", "versions": []any{}, "metrics": nil, "agent_type": "hosted"},
+			map[string]any{"name": "ext-agent", "visibility": "private", "versions": []any{}, "metrics": nil, "agent_type": "external"},
 		},
-		"count": 2,
+		"count": 3,
 	}
 
 	cases := []struct {
@@ -101,6 +103,7 @@ func TestBlueprintList(t *testing.T) {
 		jsonOutput bool
 		wantErr    bool
 		wantOut    string
+		notWant    string
 	}{
 		{
 			name:       "shows published_at and build_id",
@@ -113,6 +116,36 @@ func TestBlueprintList(t *testing.T) {
 			statusCode: http.StatusOK,
 			body:       payload,
 			wantOut:    "pending",
+		},
+		{
+			name:       "hides external agents",
+			statusCode: http.StatusOK,
+			body:       payload,
+			notWant:    "ext-agent",
+		},
+		{
+			name:       "keeps an agent with no build when the server sends no agent_type",
+			statusCode: http.StatusOK,
+			body: map[string]any{"count": 1, "agents": []any{
+				map[string]any{"name": "draft-agent", "versions": []any{}},
+			}},
+			wantOut: "draft-agent",
+		},
+		{
+			name:       "only external agents",
+			statusCode: http.StatusOK,
+			body: map[string]any{"count": 1, "agents": []any{
+				map[string]any{"name": "ext-agent", "versions": []any{}, "agent_type": "external"},
+			}},
+			wantOut: "No blueprints",
+		},
+		{
+			name:       "json output leaves external agents out of agents and count",
+			statusCode: http.StatusOK,
+			body:       payload,
+			jsonOutput: true,
+			wantOut:    `"count": 2`,
+			notWant:    "ext-agent",
 		},
 		{
 			name:       "shows deploy count",
@@ -158,6 +191,9 @@ func TestBlueprintList(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				assert.Contains(t, buf.String(), tc.wantOut)
+				if tc.notWant != "" {
+					assert.NotContains(t, buf.String(), tc.notWant)
+				}
 			}
 		})
 	}
@@ -177,9 +213,9 @@ func TestBlueprintListArchived(t *testing.T) {
 		"count": 1,
 	}
 
-	var gotQuery string
+	var gotQuery url.Values
 	setupBlueprintTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotQuery = r.URL.RawQuery
+		gotQuery = r.URL.Query()
 		jsonHandler(http.StatusOK, payload)(w, r)
 	}))
 	require.NoError(t, blueprintListCmd.Flags().Set("archived", "true"))
@@ -191,7 +227,7 @@ func TestBlueprintListArchived(t *testing.T) {
 
 	err := runBlueprintList(blueprintListCmd, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "archived=true", gotQuery)
+	assert.Equal(t, "true", gotQuery.Get("archived"))
 	assert.Contains(t, buf.String(), "Archived")
 	assert.Contains(t, buf.String(), truncate("2026-02-01T00:00:00Z", tableTimeWidth))
 	assert.Contains(t, buf.String(), "retired-agent")
@@ -653,4 +689,32 @@ func TestBlueprintPush_InvalidVisibility(t *testing.T) {
 	err := runBlueprintPush(blueprintPushCmd, []string{"my-agent"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--visibility must be")
+}
+
+// The account agent list is paged, so blueprint list reads every page, and
+// its count is the number of blueprints it lists.
+func TestBlueprintListReadsEveryPage(t *testing.T) {
+	pages := map[string][]any{
+		"0": {map[string]any{"name": "bp-one", "agent_type": "hosted", "versions": []any{}}, map[string]any{"name": "ext-agent", "agent_type": "external", "versions": []any{}}},
+		"2": {map[string]any{"name": "bp-late", "agent_type": "hosted", "versions": []any{}}},
+	}
+	var offsets []string
+	setupBlueprintTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		offsets = append(offsets, r.URL.Query().Get("offset"))
+		jsonHandler(http.StatusOK, map[string]any{"count": 3, "agents": pages[r.URL.Query().Get("offset")]})(w, r)
+	}))
+	require.NoError(t, blueprintListCmd.Flags().Set("json", "true"))
+	t.Cleanup(func() { blueprintListCmd.Flags().Set("json", "false") }) //nolint:errcheck
+
+	buf := &bytes.Buffer{}
+	blueprintListCmd.SetOut(buf)
+	blueprintListCmd.SetContext(context.Background())
+	require.NoError(t, runBlueprintList(blueprintListCmd, nil))
+
+	var got listBlueprintsResponse
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, []string{"0", "2"}, offsets)
+	assert.Equal(t, 2, got.Count)
+	require.Len(t, got.Agents, 2)
+	assert.Equal(t, "bp-late", got.Agents[1].Name)
 }

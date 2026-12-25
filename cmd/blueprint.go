@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -365,6 +366,23 @@ type blueprintItem struct {
 	Versions   []blueprintVersionSummary `json:"versions"`
 	Metrics    *blueprintMetrics         `json:"metrics"`
 	DraftCard  *blueprintCard            `json:"draft_card,omitempty"`
+	// AgentType is hosted or external. LastTraceAt is when the agent's ingest
+	// keys last sent traces; the server sends it to account members only.
+	AgentType   string     `json:"agent_type,omitempty"`
+	LastTraceAt *time.Time `json:"last_trace_at,omitempty"`
+}
+
+// agentTypeExternal is the agent_type of an agent that runs outside Astropods.
+const agentTypeExternal = "external"
+
+// external reports whether the agent runs outside Astropods. A server that
+// sends no agent_type is older than the field, so an agent with no build
+// counts as external there, as it did before.
+func (bp blueprintItem) external() bool {
+	if bp.AgentType != "" {
+		return bp.AgentType == agentTypeExternal
+	}
+	return len(bp.Versions) == 0
 }
 
 // blueprintEffectiveBody mirrors the client's getBlueprintReadme priority:
@@ -410,14 +428,16 @@ func runBlueprintList(cmd *cobra.Command, _ []string) error {
 	}
 
 	archived, _ := cmd.Flags().GetBool("archived")
-	u := apiPath(blueprintBaseURL(), at.Account, "agents")
-	if archived {
-		u += "?archived=true"
-	}
-	var result listBlueprintsResponse
-	if _, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &result); err != nil {
+	agents, err := listAccountAgents(cmd.Context(), blueprintBaseURL(), at, verbose, archived)
+	if err != nil {
 		return err
 	}
+
+	// An external agent has no blueprint, so the list leaves it out. Only the
+	// server's agent_type says so: without it, a draft (an agent with no
+	// build, shown as pending) looks the same.
+	agents = slices.DeleteFunc(agents, func(bp blueprintItem) bool { return bp.AgentType == agentTypeExternal })
+	result := listBlueprintsResponse{Agents: agents, Count: len(agents)}
 
 	w := cmd.OutOrStdout()
 
@@ -425,7 +445,7 @@ func runBlueprintList(cmd *cobra.Command, _ []string) error {
 		return writeJSON(w, result)
 	}
 
-	if result.Count == 0 {
+	if len(result.Agents) == 0 {
 		if archived {
 			fmt.Fprintf(w, "%sNo archived blueprints found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
 		} else {

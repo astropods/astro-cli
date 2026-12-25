@@ -2471,8 +2471,8 @@ func errAgentExists(name, account string) error {
 	return fmt.Errorf("the name %q isn't available in account %q", name, account)
 }
 
-func errAgentHasBlueprint(name string) error {
-	return fmt.Errorf("agent %q has a blueprint, and its traces belong to its deployments: use --name %s instead of --agent", name, name)
+func errAgentHasDeployment(name string) error {
+	return fmt.Errorf("agent %q has a deployment, and its traces belong to the deployment: use --name %s instead of --agent", name, name)
 }
 
 func errExternalAgentNotFound(name, account string) error {
@@ -2497,4 +2497,12 @@ func msgAgentKeyCreated(name, id string) string {
 
 func msgAgentKeyRevoked(keyID string) string {
 	return fmt.Sprintf("Revoked key %s.", keyID)
+}
+
+// msgExternalAgentWaiting is the agent list status of an external agent that
+// has sent no trace yet.
+const msgExternalAgentWaiting = "waiting for first trace"
+
+func msgExternalAgentLastTrace(ago string) string {
+	return "last trace " + ago
 }

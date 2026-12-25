@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -153,12 +154,53 @@ func TestEvalTargetNotFoundNamesTheRightThing(t *testing.T) {
 	require.EqualError(t, runEvalStatus(evalStatusCmd, nil), errExternalAgentNotFound("bot", "testaccount").Error())
 }
 
-func TestEvalTargetAgentFlagRejectsBadAndHostedAgents(t *testing.T) {
-	serveExternalAgent(t, http.StatusOK, map[string]any{"name": "coach", "versions": []any{map[string]any{"build_id": "b1"}}})
-	setCmdFlag(t, evalStatusCmd, "agent", "coach", "")
+// serveAgentWithBlueprint serves an agent "coach" with one build, the account's
+// deployments, and an empty evaluation summary for the agent routes.
+func serveAgentWithBlueprint(t *testing.T, deployments []any) {
+	t.Helper()
+	setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/deployments":
+			jsonHandler(http.StatusOK, map[string]any{"deployments": deployments, "count": len(deployments)})(w, r)
+		case strings.HasSuffix(r.URL.Path, "/agents/testaccount/coach"):
+			jsonHandler(http.StatusOK, map[string]any{"name": "coach", "versions": []any{map[string]any{"build_id": "b1"}}})(w, r)
+		default:
+			jsonHandler(http.StatusOK, map[string]any{})(w, r)
+		}
+	}))
+	evalServerURLOverride = agentServerURLOverride
+	t.Cleanup(func() { evalServerURLOverride = "" })
+}
+
+func TestEvalTargetAgentFlagOnAgentWithBlueprint(t *testing.T) {
+	cases := []struct {
+		name        string
+		deployments []any
+		wantErr     error
+	}{
+		{name: "not deployed", deployments: []any{map[string]any{"id": "d9", "name": "other"}}},
+		{name: "deployed", deployments: []any{map[string]any{"id": "d1", "name": "coach"}}, wantErr: errAgentHasDeployment("coach")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			serveAgentWithBlueprint(t, tc.deployments)
+			setCmdFlag(t, evalStatusCmd, "agent", "coach", "")
+			evalStatusCmd.SetOut(&bytes.Buffer{})
+			evalStatusCmd.SetContext(context.Background())
+			err := runEvalStatus(evalStatusCmd, nil)
+			if tc.wantErr != nil {
+				require.EqualError(t, err, tc.wantErr.Error())
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestEvalTargetAgentFlagRejectsBadNames(t *testing.T) {
+	serveExternalAgent(t, http.StatusOK, map[string]any{"name": "coach", "versions": []any{}})
 	evalStatusCmd.SetOut(&bytes.Buffer{})
 	evalStatusCmd.SetContext(context.Background())
-	require.EqualError(t, runEvalStatus(evalStatusCmd, nil), errAgentHasBlueprint("coach").Error())
 
 	setCmdFlag(t, evalStatusCmd, "agent", "a/b", "")
 	require.ErrorContains(t, runEvalStatus(evalStatusCmd, nil), `agent name "a/b"`)
