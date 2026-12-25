@@ -85,11 +85,7 @@ func resolveEvalTarget(cmd *cobra.Command, at AccountToken, verbose bool) (evalT
 		}
 		return evalTarget{Name: name, Label: name}, nil
 	}
-	dep, err := resolveAgentTarget(cmd, at, verbose)
-	if err != nil {
-		return evalTarget{}, err
-	}
-	return evalTarget{Name: dep.Name, DeploymentID: dep.ID, Label: deploymentLabel(dep)}, nil
+	return resolveAgentOrDeployment(cmd, at, verbose)
 }
 
 // requireExternalAgent stops --agent on an agent that has a blueprint. Its

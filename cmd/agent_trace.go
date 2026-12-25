@@ -132,16 +132,28 @@ func runAgentTrace(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	dep, err := resolveAgentTarget(cmd, at, verbose)
+	target, err := resolveAgentOrDeployment(cmd, at, verbose)
 	if err != nil {
 		return err
 	}
 
-	label := deploymentLabel(dep)
 	if traceID != "" {
-		return runAgentTraceDetail(cmd, label, dep.ID, traceID, at, verbose)
+		return runAgentTraceDetail(cmd, target, traceID, at, verbose)
 	}
-	return runAgentTraceList(cmd, label, dep.ID, at, verbose)
+	return runAgentTraceList(cmd, target, at, verbose)
+}
+
+// observabilityURL is a trace route of the deployment, or of the external
+// agent, which serves the same shapes.
+func (t evalTarget) observabilityURL(account string, parts ...string) string {
+	escaped := make([]string, len(parts))
+	for i, p := range parts {
+		escaped[i] = url.PathEscape(p)
+	}
+	if t.external() {
+		return apiPath(agentBaseURL(), account, "agents", append([]string{url.PathEscape(t.Name), "observability"}, escaped...)...)
+	}
+	return fmt.Sprintf("%s/api/v1/deployments/%s/observability/%s", agentBaseURL(), url.PathEscape(t.DeploymentID), strings.Join(escaped, "/"))
 }
 
 func validateListPagination(limit, offset int) error {
@@ -176,7 +188,8 @@ func validateTraceTimeWindow(start, end string) error {
 	return nil
 }
 
-func runAgentTraceList(cmd *cobra.Command, label, id string, at AccountToken, verbose bool) error {
+func runAgentTraceList(cmd *cobra.Command, target evalTarget, at AccountToken, verbose bool) error {
+	label := target.Label
 	limit, _ := cmd.Flags().GetInt("limit")
 	offset, _ := cmd.Flags().GetInt("offset")
 
@@ -193,14 +206,14 @@ func runAgentTraceList(cmd *cobra.Command, label, id string, at AccountToken, ve
 		q.Set("evaluation", v)
 	}
 
-	u := fmt.Sprintf("%s/api/v1/deployments/%s/observability/traces?%s", agentBaseURL(), url.PathEscape(id), q.Encode())
+	u := target.observabilityURL(at.Account, "traces") + "?" + q.Encode()
 	var result tracesListResponse
 	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &result)
 	if isNotFound(status, err) {
-		if flagString(cmd, "id") != "" {
-			return errAgentDeploymentNotFoundForID(id)
+		if !target.external() && flagString(cmd, "id") != "" {
+			return errAgentDeploymentNotFoundForID(target.DeploymentID)
 		}
-		return errAgentDeploymentNotFound(label)
+		return target.notFound(at.Account)
 	}
 	if err != nil {
 		return err
@@ -256,19 +269,17 @@ func runAgentTraceList(cmd *cobra.Command, label, id string, at AccountToken, ve
 	return nil
 }
 
-func runAgentTraceDetail(cmd *cobra.Command, label, id, traceID string, at AccountToken, verbose bool) error {
-	u := fmt.Sprintf("%s/api/v1/deployments/%s/observability/traces/%s",
-		agentBaseURL(), url.PathEscape(id), url.PathEscape(traceID))
+func runAgentTraceDetail(cmd *cobra.Command, target evalTarget, traceID string, at AccountToken, verbose bool) error {
 	var result traceDetailResponse
-	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &result)
+	status, err := apiCall(cmd.Context(), http.MethodGet, target.observabilityURL(at.Account, "traces", traceID), nil, at.Token, verbose, &result)
 	if isNotFound(status, err) {
-		return errAgentTraceNotFound(traceID, label)
+		return errAgentTraceNotFound(traceID, target.Label)
 	}
 	if err != nil {
 		return err
 	}
 
-	evaluation, _, evalErr := fetchTraceEvaluation(cmd, id, traceID, at, verbose)
+	evaluation, _, evalErr := fetchEvalTargetEvaluation(cmd, target, traceID, at, verbose)
 	if evalErr != nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), msgTraceEvaluationUnavailable(evalErr)) //nolint:errcheck,gosec
 	}

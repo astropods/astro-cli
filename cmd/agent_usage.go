@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -43,16 +44,21 @@ func runAgentUsage(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	dep, err := resolveAgentTarget(cmd, at, verbose)
+	target, err := resolveAgentOrDeployment(cmd, at, verbose)
 	if err != nil {
 		return err
 	}
 
-	u := fmt.Sprintf("%s/api/v1/deployments/%s/usage", agentBaseURL(), url.PathEscape(dep.ID))
-	var usage deploymentUsage
-	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &usage)
+	// An external agent's usage is its traces only: Astropods runs no compute for it.
+	u := fmt.Sprintf("%s/api/v1/deployments/%s/usage", agentBaseURL(), url.PathEscape(target.DeploymentID))
+	if target.external() {
+		u = apiPath(agentBaseURL(), at.Account, "agents", url.PathEscape(target.Name), "usage")
+	}
+	// --json prints what the server sent, so an external agent's has no compute fields.
+	var raw json.RawMessage
+	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &raw)
 	if isNotFound(status, err) {
-		return errAgentDeploymentNotFound(deploymentLabel(dep))
+		return target.notFound(at.Account)
 	}
 	if err != nil {
 		return err
@@ -60,19 +66,25 @@ func runAgentUsage(cmd *cobra.Command, args []string) error {
 
 	w := cmd.OutOrStdout()
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
-		return writeJSON(w, usage)
+		return writeJSON(w, raw)
+	}
+	var usage deploymentUsage
+	if err := json.Unmarshal(raw, &usage); err != nil {
+		return err
 	}
 
 	bold := lipgloss.NewStyle().Bold(true)
 	dim := lipgloss.NewStyle().Faint(true)
 	accent := lipgloss.NewStyle().Foreground(theme.Primary)
 
-	fmt.Fprintln(w, bold.Render(deploymentLabel(dep))+"  "+dim.Render(at.Account))   //nolint:errcheck,gosec
+	fmt.Fprintln(w, bold.Render(target.Label)+"  "+dim.Render(at.Account))           //nolint:errcheck,gosec
 	fmt.Fprintf(w, "  %s\n", msgUsageWindow(len(usage.RequestSeries)))               //nolint:errcheck,gosec
 	fmt.Fprintf(w, "  Traces:    %s\n", accent.Render(thousands(usage.TotalTraces))) //nolint:errcheck,gosec
 	fmt.Fprintf(w, "  Tokens:    %s\n", thousands(sumInts(usage.TokenSeries)))       //nolint:errcheck,gosec
 	fmt.Fprintf(w, "  Models:    %s\n", msgUsageDollars(usage.CostUSD))              //nolint:errcheck,gosec
-	fmt.Fprintf(w, "  Compute:   %s\n", msgUsageComputeHours(usage.ComputeCUHours))  //nolint:errcheck,gosec
+	if !target.external() {
+		fmt.Fprintf(w, "  Compute:   %s\n", msgUsageComputeHours(usage.ComputeCUHours)) //nolint:errcheck,gosec
+	}
 	if usage.LastTraceAt != "" {
 		fmt.Fprintf(w, "  %s\n", dim.Render(msgUsageLastTrace(usage.LastTraceAt))) //nolint:errcheck,gosec
 	}

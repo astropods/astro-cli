@@ -88,6 +88,9 @@ func runAgentAccess(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	dep, err := resolveAgentTarget(cmd, at, verbose)
+	if agent := asExternalAgent(err); agent != nil {
+		return runExternalAgentMembers(cmd, agent, at, verbose)
+	}
 	if err != nil {
 		return err
 	}
@@ -142,6 +145,64 @@ func runAgentAccessSet(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	return printInterfaceAccess(cmd, dep, &saved)
+}
+
+// resourceAccess is the body of GET /authorization/resources/:type/:id/access,
+// which the web app's Members page reads.
+type resourceAccess struct {
+	ResourceType string                     `json:"resource_type"`
+	ResourceID   string                     `json:"resource_id"`
+	Assignments  []resourceAccessAssignment `json:"assignments"`
+}
+
+type resourceAccessAssignment struct {
+	SubjectType string `json:"subject_type"`
+	SubjectID   string `json:"subject_id"`
+	Role        string `json:"role,omitempty"`
+	DesiredRole string `json:"desired_role,omitempty"`
+	Source      string `json:"source,omitempty"`
+}
+
+// runExternalAgentMembers is agent access get for an external agent. It has
+// no interfaces that Astropods serves, so its access is who can view and edit
+// it: the agent's (blueprint's) members, as the web app's Members page shows.
+func runExternalAgentMembers(cmd *cobra.Command, agent *agentRecord, at AccountToken, verbose bool) error {
+	if agent.UID == "" {
+		return errExternalAgentNoUID(agent.Name)
+	}
+	u := fmt.Sprintf("%s/api/v1/authorization/resources/blueprint/%s/access", agentBaseURL(), url.PathEscape(agent.UID))
+	var access resourceAccess
+	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &access)
+	if isNotFound(status, err) {
+		return errExternalAgentNotFound(agent.Name, at.Account)
+	}
+	if err != nil {
+		return err
+	}
+
+	w := cmd.OutOrStdout()
+	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
+		return writeJSON(w, access)
+	}
+	fmt.Fprintf(w, "%s→%s Members of %s%s%s\n", colorCyan, colorReset, colorBold, agent.Name, colorReset) //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  %s\n", msgExternalAgentAccessNote())                                                //nolint:errcheck,gosec
+	if len(access.Assignments) == 0 {
+		fmt.Fprintf(w, "  %s\n", msgAccessNoGrants()) //nolint:errcheck,gosec
+		return nil
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, a := range access.Assignments {
+		role := a.Role
+		switch {
+		case role != "":
+		case a.DesiredRole != "":
+			role = msgAccessRolePending(a.DesiredRole)
+		default:
+			role = msgAccessRoleRemoving()
+		}
+		fmt.Fprintf(tw, "  %s=%s\t%s\n", a.SubjectType, a.SubjectID, role) //nolint:errcheck,gosec
+	}
+	return tw.Flush()
 }
 
 // parseAccessGrants turns one interface's flag values into grants. The server

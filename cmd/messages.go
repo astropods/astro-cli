@@ -2498,3 +2498,31 @@ func msgAgentKeyCreated(name, id string) string {
 func msgAgentKeyRevoked(keyID string) string {
 	return fmt.Sprintf("Revoked key %s.", keyID)
 }
+
+func msgExternalAgentNotRun(name string) string {
+	return fmt.Sprintf("%s is an external agent, so Astropods does not run it. Commands about a running deployment do not apply to it. Read its traces with `%s agent trace --name %s`.", name, buildinfo.BinaryName, name)
+}
+
+func msgExternalAgentWaitingForTrace() string {
+	return "waiting for first trace"
+}
+
+func msgExternalAgentGetHint(name string) string {
+	return fmt.Sprintf("Astropods does not run this agent. See its traces with `%s agent trace --name %s`, its keys with `%s agent keys list %s`.", buildinfo.BinaryName, name, buildinfo.BinaryName, name)
+}
+
+func msgExternalAgentAccessNote() string {
+	return "An external agent has no interfaces that Astropods serves. These are the people and groups who can view and edit it."
+}
+
+func errExternalAgentNoUID(name string) error {
+	return fmt.Errorf("the server sent no uid for agent %q, so its members cannot be read", name)
+}
+
+func msgAccessRolePending(role string) string {
+	return role + " (pending)"
+}
+
+func msgAccessRoleRemoving() string {
+	return "(being removed)"
+}
