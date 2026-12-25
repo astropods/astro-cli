@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gitmetadata "github.com/astropods/astro-cli/internal/git"
+	deployspec "github.com/astropods/astro-spec/deploy"
 )
 
 func writeBlueprintTree(t *testing.T, files map[string]string) string {
@@ -74,6 +75,17 @@ func TestCollectBlueprintFiles(t *testing.T) {
 				"docs/private/plan.md":       "# nested plan",
 			},
 			want: []string{"astropods.yml", "docs/private/plan.md", "keep/notes.md"},
+		},
+		{
+			name: "the root .gitignore applies to the root blueprint files",
+			files: map[string]string{
+				"astropods.yml":        specYAML,
+				".gitignore":           "astropods.deploy.yml\nAGENT.md\n",
+				"AGENT.md":             "# Agent",
+				"astropods.deploy.yml": "spec: deploy/v1\n",
+				"EVALUATION.yaml":      "schema: evaluation/v1\n",
+			},
+			want: []string{"astropods.yml", "EVALUATION.yaml"},
 		},
 		{
 			name: "skips binary and oversized files",
@@ -167,7 +179,49 @@ func TestCollectBlueprintFilesStripsSecretDefaultsFromTheSpec(t *testing.T) {
 	}
 }
 
-func TestRegisterAgentSendsBlueprintFiles(t *testing.T) {
+func TestCollectBlueprintFilesRemovesLiteralDeployValues(t *testing.T) {
+	const deploy = "spec: deploy/v1\nenvironments:\n  production:\n    branch: main\n    variables:\n      LOG_LEVEL: info\n      OPENAI_API_KEY: sk-live-123\n      DB_URL: { ref: DB_URL }\n      TLS_CERT: { file: certs/tls.pem }\n"
+	root := writeBlueprintTree(t, map[string]string{"astropods.yml": "name: my-agent\n", deployspec.FileName: deploy})
+
+	files := collectBlueprintFiles(filepath.Join(root, "astropods.yml"), false)
+
+	require.Equal(t, []string{"astropods.yml", deployspec.FileName}, blueprintFilePaths(files))
+	got := files[1].Content
+	assert.NotContains(t, got, "sk-live-123")
+	assert.NotContains(t, got, "info")
+	assert.Contains(t, got, deployValueOmitted)
+	assert.Contains(t, got, "ref: DB_URL")
+	assert.Contains(t, got, "file: certs/tls.pem")
+	assert.Contains(t, got, "branch: main")
+}
+
+func TestDeployWithoutLiteralValues(t *testing.T) {
+	tests := []struct {
+		name   string
+		in     string
+		wantOK bool
+		same   bool
+	}{
+		{"refs only are sent as written", "# deploy\nspec: deploy/v1\nenvironments:\n  a:\n    variables:\n      X: { ref: X }\n", true, true},
+		{"no environments", "spec: deploy/v1\n", true, true},
+		{"invalid YAML is not sent", "spec: [\n", false, false},
+		{"an anchor is not sent", "spec: deploy/v1\nkeys: &k sk-live-123\nenvironments:\n  a:\n    variables:\n      X: *k\n", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, ok := deployWithoutLiteralValues([]byte(tt.in))
+			assert.Equal(t, tt.wantOK, ok)
+			if tt.same {
+				assert.Equal(t, tt.in, string(out))
+			}
+			if !ok {
+				assert.Nil(t, out)
+			}
+		})
+	}
+}
+
+func TestPushPipelineRegisterSendsBlueprintFiles(t *testing.T) {
 	var received map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&received))
@@ -175,9 +229,21 @@ func TestRegisterAgentSendsBlueprintFiles(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(srv.Close)
+	pushServerURLOverride = srv.URL
+	t.Cleanup(func() { pushServerURLOverride = "" })
+	t.Setenv("HOME", t.TempDir())
+	writeAccountTestCredentials(t, accountTestCreds("alice"))
 	root := writeBlueprintTree(t, map[string]string{"astropods.yml": "name: test-agent\n", "AGENT.md": "# Test"})
+	var progress strings.Builder
+	t.Cleanup(redirectProgress(&progress))
 
-	err := registerAgent(srv.URL, "test-agent", "abc123", "registry.example.com", filepath.Join(root, "astropods.yml"), "", "", "", false, true, "")
+	p := NewPushPipeline(context.Background(), PushPipelineConfig{
+		Account:      "alice",
+		AgentName:    "test-agent",
+		RegistryHost: "registry.example.com",
+		SpecPath:     filepath.Join(root, "astropods.yml"),
+	})
+	err := p.CollectFiles().Register().Err()
 
 	require.NoError(t, err)
 	assert.Equal(t, []any{

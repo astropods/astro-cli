@@ -49,12 +49,14 @@ type blueprintFile struct {
 // collectBlueprintFiles reads the blueprint files the source page shows: the
 // spec, AGENT.md, EVALUATION.yaml, the deploy file and every other markdown
 // file under the spec's directory. It skips hidden files and directories,
-// blueprintSkipDirs, paths the root .gitignore ignores, binary or non-UTF-8
-// files and files over maxBlueprintFileSize, and stops at the total and count
-// limits. The root blueprint files come first, so the limits never drop them.
+// blueprintSkipDirs, paths the root .gitignore ignores (the root blueprint
+// files included), binary or non-UTF-8 files and files over
+// maxBlueprintFileSize, and stops at the total and count limits. The root
+// blueprint files come first, so the limits never drop them.
 //
 // The spec is sent as written unless it sets a default on a secret input:
-// then it is sent without those defaults, as spec_content is.
+// then it is sent without those defaults, as spec_content is. The deploy file
+// is sent without its literal variable values, which can hold keys.
 func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 	root := filepath.Dir(specPath)
 	ignore := loadGitignore(root)
@@ -69,13 +71,24 @@ func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 	seen := map[string]bool{}
 	var paths []string
 	for _, name := range rootFiles {
-		if !seen[name] {
-			seen[name] = true
-			paths = append(paths, name)
+		if seen[name] {
+			continue
 		}
+		seen[name] = true
+		if _, err := os.Lstat(filepath.Join(root, name)); err != nil {
+			continue
+		}
+		if ignored(ignore, name) {
+			logSkippedBlueprintFile(verbose, name, "the root .gitignore ignores it")
+			continue
+		}
+		paths = append(paths, name)
 	}
 
+	// The walk stops once it has enough candidates to fill the push, so a
+	// spec at a monorepo root does not walk the whole tree.
 	var markdown []string
+	walkTruncated := false
 	_ = filepath.WalkDir(root, func(full string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil //nolint:nilerr // unreadable entries are skipped, not fatal
@@ -95,6 +108,10 @@ func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 			return nil
 		}
 		if !seen[rel] {
+			if len(paths)+len(markdown) >= maxBlueprintFiles {
+				walkTruncated = true
+				return filepath.SkipAll
+			}
 			markdown = append(markdown, rel)
 		}
 		return nil
@@ -102,13 +119,13 @@ func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 	sort.Strings(markdown)
 	paths = append(paths, markdown...)
 
+	if walkTruncated && verbose {
+		log.Printf("   skipping markdown files past the first %d: a push carries at most %d files", maxBlueprintFiles, maxBlueprintFiles)
+	}
+
 	var files []blueprintFile
 	var total int
 	for _, rel := range paths {
-		if len(files) == maxBlueprintFiles {
-			logSkippedBlueprintFile(verbose, rel, "the push already carries the most files allowed")
-			continue
-		}
 		full := filepath.Join(root, rel)
 		info, err := os.Lstat(full)
 		if err != nil || !info.Mode().IsRegular() {
@@ -126,6 +143,13 @@ func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 			var ok bool
 			if data, ok = specWithoutSecretDefaults(data); !ok {
 				logSkippedBlueprintFile(verbose, rel, "its secret defaults could not be removed")
+				continue
+			}
+		}
+		if rel == deployspec.FileName {
+			var ok bool
+			if data, ok = deployWithoutLiteralValues(data); !ok {
+				logSkippedBlueprintFile(verbose, rel, "its variable values could not be removed")
 				continue
 			}
 		}
@@ -162,6 +186,80 @@ func specWithoutSecretDefaults(data []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return out, true
+}
+
+// deployValueOmitted replaces each literal variable value in the deploy file.
+const deployValueOmitted = "value not sent by ast push"
+
+// deployWithoutLiteralValues returns data, or, when an environment sets a
+// variable to a literal value, the deploy file re-encoded with each literal
+// value emptied and marked with a comment. Refs and file paths stay, so the
+// Source page still shows where each value comes from. A literal value can be
+// a key, and the server stores the file as text. It returns false when the
+// file cannot be parsed or uses YAML anchors: the caller must then not send it.
+func deployWithoutLiteralValues(data []byte) ([]byte, bool) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, false
+	}
+	if len(doc.Content) == 0 {
+		return data, true
+	}
+	// An alias can copy a literal value from a node this walk does not visit.
+	if hasYAMLAnchor(&doc) {
+		return nil, false
+	}
+	changed := false
+	if envs := mappingValue(doc.Content[0], "environments"); envs != nil && envs.Kind == yaml.MappingNode {
+		for i := 1; i < len(envs.Content); i += 2 {
+			vars := mappingValue(envs.Content[i], "variables")
+			if vars == nil || vars.Kind != yaml.MappingNode {
+				continue
+			}
+			for j := 1; j < len(vars.Content); j += 2 {
+				v := vars.Content[j]
+				if v.Kind == yaml.ScalarNode && v.Tag != "!!null" {
+					*v = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "", Style: yaml.DoubleQuotedStyle, LineComment: "# " + deployValueOmitted}
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return data, true
+	}
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	if enc.Encode(&doc) != nil || enc.Close() != nil {
+		return nil, false
+	}
+	return out.Bytes(), true
+}
+
+func hasYAMLAnchor(n *yaml.Node) bool {
+	if n.Anchor != "" || n.Kind == yaml.AliasNode {
+		return true
+	}
+	for _, c := range n.Content {
+		if hasYAMLAnchor(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// mappingValue returns the value of key in a mapping node, or nil.
+func mappingValue(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
 }
 
 // loadGitignore reads the patterns of root's .gitignore. Nested .gitignore

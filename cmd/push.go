@@ -340,8 +340,7 @@ func getRegistryHost(registryURL string) (string, error) {
 }
 
 // registerAgent registers the agent spec with the astro-server.
-// It reads the spec from disk, transforms build→image, strips secrets, and POSTs
-// it with the blueprint files beside it.
+// It reads the spec from disk, transforms build→image, strips secrets, and POSTs.
 // Kept for backward compatibility with existing tests; new code should use the PushPipeline.
 func registerAgent(serverURL, agentName, buildID, registry, specPath, pushTag, readme, visibility string, verbose bool, skipAuth bool, account string) error {
 	specData, err := os.ReadFile(specPath) //nolint:gosec
@@ -360,8 +359,7 @@ func registerAgent(serverURL, agentName, buildID, registry, specPath, pushTag, r
 	if err != nil {
 		return fmt.Errorf("failed to marshal transformed spec: %w", err)
 	}
-	files := collectBlueprintFiles(specPath, verbose)
-	return registerAgentWithServer(context.Background(), serverURL, agentName, buildID, registry, string(transformedSpecData), readme, nil, files, visibility, verbose, skipAuth, account, gitmetadata.Metadata{})
+	return registerAgentWithServer(context.Background(), serverURL, agentName, buildID, registry, string(transformedSpecData), readme, nil, nil, visibility, verbose, skipAuth, account, gitmetadata.Metadata{})
 }
 
 // readmeAssetsResponse is the server's reply to a readme-assets upload: each

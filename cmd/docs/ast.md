@@ -182,9 +182,11 @@ so the agent's **Source** page can show them: `astropods.yml`, `AGENT.md`,
 `EVALUATION.yaml`, `astropods.deploy.yml`, and every other `.md` file under the
 directory that holds the spec. It skips hidden files and directories,
 dependency and build directories such as `node_modules` and `dist`, paths that
-the root `.gitignore` ignores, and files over 256 KiB. A push sends at most 500
-files and 2 MiB. If `astropods.yml` sets a default on a secret input, the file
-is sent without that default.
+the root `.gitignore` ignores (the four blueprint files included), and files
+over 256 KiB. A push sends at most 500 files and 2 MiB. If `astropods.yml` sets
+a default on a secret input, the file is sent without that default. In
+`astropods.deploy.yml`, each literal variable value is sent empty; `ref` and
+`file` entries are sent as written.
 
 After pushing, **navigate to the Astropods platform** to see your agent and deploy it. As an agent builder/operator, you’ll see it in your **operator sandbox**. When you deploy an agent there, it receives a **dedicated hostname** that you can use to connect Slack or call as an API.
 
