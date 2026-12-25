@@ -2498,3 +2498,34 @@ func msgAgentKeyCreated(name, id string) string {
 func msgAgentKeyRevoked(keyID string) string {
 	return fmt.Sprintf("Revoked key %s.", keyID)
 }
+
+// errUnknownCommand explains a subcommand that the group at groupPath (such as
+// "ast agent") does not have. latest is the newest release when it is newer
+// than this CLI, else "".
+func errUnknownCommand(groupPath, name string, suggestions []string, latest string) *cliError {
+	headline := fmt.Sprintf("Unknown command %q for %q", name, groupPath)
+	var didYouMean string
+	if len(suggestions) > 0 {
+		paths := make([]string, len(suggestions))
+		for i, s := range suggestions {
+			paths[i] = "`" + groupPath + " " + s + "`"
+		}
+		didYouMean = "Did you mean " + strings.Join(paths, " or ") + "?"
+	}
+	var e *cliError
+	switch {
+	case latest == "" && didYouMean != "":
+		e = newCLIError(headline, didYouMean, nil)
+	case latest == "":
+		e = newCLIError(headline, fmt.Sprintf("Run `%s --help` to see its commands.", groupPath), nil)
+	default:
+		cause := fmt.Errorf("this CLI is %s and %s is out, so the command can be in the newer release", buildinfo.Version, latest)
+		fix := fmt.Sprintf("Run `%s upgrade`, then run the command again.", buildinfo.BinaryName)
+		if didYouMean != "" {
+			fix = didYouMean + " If not, run `" + buildinfo.BinaryName + " upgrade`, then run the command again."
+		}
+		e = newCLIError(headline, fix, cause)
+	}
+	e.user = true
+	return e
+}

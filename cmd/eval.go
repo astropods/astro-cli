@@ -46,6 +46,8 @@ func evalBaseURL() string {
 var evalCmd = &cobra.Command{
 	Use:   "eval",
 	Short: "Manage an agent's custom evaluators",
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var evalPushCmd = &cobra.Command{

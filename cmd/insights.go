@@ -43,6 +43,8 @@ var insightsCmd = &cobra.Command{
 
 Every command covers the last --days complete days (7, 14, 30, or 90) and reads
 only. '%s mcp' serves each one as a tool.`, buildinfo.BinaryName),
+	Args: subcommandArgs,
+	RunE: runGroupHelp,
 }
 
 var insightsSummaryCmd = &cobra.Command{

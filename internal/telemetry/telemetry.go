@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"time"
 
@@ -97,9 +98,20 @@ func (c *Client) Shutdown() {
 	}
 }
 
+// userError is an error that the person caused, such as a command that does not
+// exist. The CLI explains its own errors in its own words, so it cannot rely on
+// Cobra's message prefixes for them.
+type userError interface {
+	UserError() bool
+}
+
 func classifyError(err error) string {
 	if err == nil {
 		return ""
+	}
+	var ue userError
+	if errors.As(err, &ue) && ue.UserError() {
+		return "user_error"
 	}
 	msg := err.Error()
 	// Cobra user errors (bad flags, missing args, unknown commands)

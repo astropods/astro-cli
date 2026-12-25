@@ -17,8 +17,8 @@ import (
 var settingsCmd = &cobra.Command{
 	Use:   "settings",
 	Short: "Manage CLI settings and shell completions",
-	Args:  cobra.NoArgs,
-	RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var settingsUpdateCmd = &cobra.Command{

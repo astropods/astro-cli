@@ -38,8 +38,8 @@ var accountCmd = &cobra.Command{
 	Use:   "account",
 	Short: "Manage accounts",
 	Long:  "List accounts you belong to and switch the active account.",
-	Args:  cobra.NoArgs,
-	RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var accountListCmd = &cobra.Command{

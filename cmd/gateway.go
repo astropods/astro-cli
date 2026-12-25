@@ -650,8 +650,8 @@ and the device profile to deploy with device management.
 On a developer's machine, connect writes the gateway settings to Claude Code's
 user settings and records exactly what it changed, so disconnect can put them
 back.`,
-	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args: subcommandArgs,
+	RunE: runGroupHelp,
 }
 
 var gatewayConnectCmd = &cobra.Command{

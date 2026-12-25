@@ -54,6 +54,8 @@ var agentCmd = &cobra.Command{
 	Use:     "agent",
 	Aliases: []string{"agents"},
 	Short:   "Manage agents and their deployments",
+	Args:    subcommandArgs,
+	RunE:    runGroupHelp,
 }
 
 var agentListCmd = &cobra.Command{

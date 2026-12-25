@@ -41,8 +41,8 @@ var envCmd = &cobra.Command{
 It has its own variables and secrets, which override the account's values with the same name.
 Deleting the agent keeps the environment and its values, ready for the next deploy.
 Environments are only available for private blueprints.`,
-	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args: subcommandArgs,
+	RunE: runGroupHelp,
 }
 
 var envListCmd = &cobra.Command{

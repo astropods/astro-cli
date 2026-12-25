@@ -18,6 +18,9 @@ type cliError struct {
 	headline string
 	fix      string
 	cause    error
+	// user is true when the person caused the failure, for example with a
+	// command that does not exist. Telemetry counts it as a user error.
+	user bool
 }
 
 func (e *cliError) Error() string {
@@ -32,6 +35,9 @@ func (e *cliError) Error() string {
 }
 
 func (e *cliError) Unwrap() error { return e.cause }
+
+// UserError reports whether the person caused the failure.
+func (e *cliError) UserError() bool { return e.user }
 
 func newCLIError(headline, fix string, cause error) *cliError {
 	return &cliError{headline: headline, fix: fix, cause: cause}

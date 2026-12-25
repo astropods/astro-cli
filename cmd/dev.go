@@ -33,7 +33,7 @@ var devCmd = &cobra.Command{
 	Use:     "project",
 	Aliases: []string{"dev"},
 	Short:   "Manage local project development environment",
-	Args:    cobra.NoArgs,
+	Args:    subcommandArgs,
 	RunE:    runDevStart,
 }
 

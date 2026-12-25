@@ -15,8 +15,8 @@ import (
 var agentAccessCmd = &cobra.Command{
 	Use:   "access",
 	Short: "Show or set who can use an agent on each interface",
-	Args:  cobra.NoArgs,
-	RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var agentAccessGetCmd = &cobra.Command{

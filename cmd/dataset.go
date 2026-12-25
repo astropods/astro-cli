@@ -34,6 +34,8 @@ const datasetMaxLimit = 100
 var datasetCmd = &cobra.Command{
 	Use:   "dataset",
 	Short: "Manage an agent's evaluation datasets",
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var datasetGetCmd = &cobra.Command{

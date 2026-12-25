@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,9 +33,45 @@ var rootCmd = &cobra.Command{
 
 Build, push, and develop AI agents.`,
 	Version:       "placeholder",
+	Args:          subcommandArgs,
+	RunE:          runGroupHelp,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 }
+
+// subcommandArgs is the Args of every command group. Cobra rejects an unknown
+// subcommand only at the root: a group with no Args takes it as an argument and
+// prints its help with exit code 0. A command the docs list that is newer than
+// this CLI then looks like a missing feature.
+//
+// A --non-interactive run (CI, a script, a command ast mcp runs) reads the
+// version cache only and makes no request, as notifyIfUpdateAvailable does.
+// The version-check debug lines stay out of the error output.
+func subcommandArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	offline, _ := cmd.Root().PersistentFlags().GetBool(nonInteractiveFlag)
+	return errUnknownCommand(cmd.CommandPath(), args[0], commandSuggestions(cmd, args[0]), newerRelease(false, !offline))
+}
+
+// commandSuggestions returns the subcommands of cmd whose names are near name,
+// sorted. SuggestionsFor has no default distance: Cobra sets the field to 2 in
+// its unexported findSuggestions, so this sets it the same way.
+func commandSuggestions(cmd *cobra.Command, name string) []string {
+	if cmd.DisableSuggestions {
+		return nil
+	}
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	suggestions := cmd.SuggestionsFor(name)
+	slices.Sort(suggestions)
+	return suggestions
+}
+
+// runGroupHelp is the RunE of every command group.
+func runGroupHelp(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 
 func Execute() {
 	if err := buildinfo.Validate(); err != nil {

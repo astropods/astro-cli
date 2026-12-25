@@ -112,59 +112,78 @@ func isNewerVersion(latest, current string) bool {
 	return lv.GreaterThan(cv)
 }
 
-// notifyIfUpdateAvailable checks whether a newer CLI version is available and
-// prints an update notice if so. It caches the result for 24 hours to avoid
-// making a network request on every command invocation.
-//
-// This is a no-op for dev builds.
+// versionDim prints the verbose version-check lines.
+var versionDim = color.New(color.Faint)
+
+// latestVersion returns the newest released CLI version, read from a cache that
+// is refreshed at most once per versionCheckInterval. With fetch false it never
+// makes a request and uses the cache at any age. It returns "" when no version
+// is known.
+func latestVersion(verbose, fetch bool) string {
+	dim := versionDim
+	cache := loadVersionCache()
+	if !fetch {
+		if cache == nil {
+			return ""
+		}
+		return cache.LatestVersion
+	}
+	if cache != nil && time.Since(cache.LastChecked) <= versionCheckInterval {
+		if verbose {
+			dim.Fprintf(os.Stderr, "  version check: using cache (checked %s ago)\n", time.Since(cache.LastChecked).Truncate(time.Second)) //nolint:errcheck,gosec
+		}
+		return cache.LatestVersion
+	}
+	if verbose {
+		dim.Fprintln(os.Stderr, "  version check: fetching latest version...") //nolint:errcheck,gosec
+	}
+	latest, err := fetchLatestVersion()
+	if err != nil || latest == "" {
+		if verbose {
+			dim.Fprintf(os.Stderr, "  version check: fetch failed: %v\n", err) //nolint:errcheck,gosec
+		}
+		if cache == nil {
+			return ""
+		}
+		return cache.LatestVersion
+	}
+	saveVersionCache(&versionCache{LastChecked: time.Now(), LatestVersion: latest})
+	if verbose {
+		dim.Fprintf(os.Stderr, "  version check: latest=%s (cached)\n", latest) //nolint:errcheck,gosec
+	}
+	return latest
+}
+
+// newerRelease returns the newest released version when it is newer than this
+// CLI, else "". Dev builds have no release, so it is always "" for them. fetch
+// is passed to latestVersion.
+func newerRelease(verbose, fetch bool) string {
+	if buildinfo.BuildType == buildinfo.BuildTypeDev {
+		return ""
+	}
+	latest := latestVersion(verbose, fetch)
+	if latest == "" || !isNewerVersion(latest, buildinfo.Version) {
+		if verbose {
+			versionDim.Fprintf(os.Stderr, "  version check: up to date (%s)\n", buildinfo.Version) //nolint:errcheck,gosec
+		}
+		return ""
+	}
+	return latest
+}
+
+// notifyIfUpdateAvailable prints an update notice when a newer CLI version is
+// available. It is a no-op for dev builds and when the CLI must not prompt.
 func notifyIfUpdateAvailable() {
 	if nonInteractive() {
 		return
 	}
-	if buildinfo.BuildType == buildinfo.BuildTypeDev {
-		return
-	}
-
 	verbose, _ := rootCmd.PersistentFlags().GetBool("verbose")
-	dim := color.New(color.Faint)
-
-	cache := loadVersionCache()
-
-	// Refresh the cache at most once per interval
-	if cache == nil || time.Since(cache.LastChecked) > versionCheckInterval {
-		if verbose {
-			dim.Fprintln(os.Stderr, "  version check: fetching latest version...") //nolint:errcheck,gosec
-		}
-		latest, err := fetchLatestVersion()
-		if err == nil && latest != "" {
-			cache = &versionCache{
-				LastChecked:   time.Now(),
-				LatestVersion: latest,
-			}
-			saveVersionCache(cache)
-			if verbose {
-				dim.Fprintf(os.Stderr, "  version check: latest=%s (cached)\n", latest) //nolint:errcheck,gosec
-			}
-		} else {
-			if verbose {
-				dim.Fprintf(os.Stderr, "  version check: fetch failed: %v\n", err) //nolint:errcheck,gosec
-			}
-			if cache == nil {
-				return
-			}
-		}
-	} else if verbose {
-		dim.Fprintf(os.Stderr, "  version check: using cache (checked %s ago)\n", time.Since(cache.LastChecked).Truncate(time.Second)) //nolint:errcheck,gosec
-	}
-
-	if cache.LatestVersion == "" || !isNewerVersion(cache.LatestVersion, buildinfo.Version) {
-		if verbose {
-			dim.Fprintf(os.Stderr, "  version check: up to date (%s)\n", buildinfo.Version) //nolint:errcheck,gosec
-		}
+	latest := newerRelease(verbose, true)
+	if latest == "" {
 		return
 	}
 
 	fmt.Fprintln(os.Stderr)
-	_, _ = color.New(color.FgYellow).Fprintf(os.Stderr, "  Update available: %s → %s\n", buildinfo.Version, cache.LatestVersion)
+	_, _ = color.New(color.FgYellow).Fprintf(os.Stderr, "  Update available: %s → %s\n", buildinfo.Version, latest)
 	_, _ = color.New(color.Faint).Fprintf(os.Stderr, "  Run `%s upgrade` to update.\n\n", buildinfo.BinaryName)
 }

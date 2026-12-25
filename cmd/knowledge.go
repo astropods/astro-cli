@@ -23,8 +23,8 @@ var knowledgeCmd = &cobra.Command{
 	Use:   "knowledge",
 	Short: "Manage knowledge stores",
 	Long:  `Connect, inspect, and delete knowledge stores.`,
-	Args:  cobra.NoArgs,
-	RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var knowledgeListCmd = &cobra.Command{

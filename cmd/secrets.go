@@ -47,8 +47,8 @@ var secretCmd = &cobra.Command{
 	Long: `Create, list, update, and delete variables and secrets in the account vault. Values are write-only once set.
 
 Pass --env and --blueprint to work on an environment's values instead. An environment's value overrides the account's value with the same name.`,
-	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args: subcommandArgs,
+	RunE: runGroupHelp,
 }
 
 var secretListCmd = &cobra.Command{
