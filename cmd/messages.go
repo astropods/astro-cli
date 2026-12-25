@@ -2491,8 +2491,27 @@ func msgAgentNoKeys(agent string) string {
 	return fmt.Sprintf("No ingest keys for %s. Mint one with `%s agent keys create %s <key-name>`.", agent, buildinfo.BinaryName, agent)
 }
 
-func msgAgentKeyCreated(name, id string) string {
-	return fmt.Sprintf("Created key %s (%s). It is shown once. Set these where the agent runs:", name, id)
+func msgAgentKeyCreated(name, id, prefix string) string {
+	return fmt.Sprintf("Created key %s (%s), prefix %s. Its settings:", name, id, prefix)
+}
+
+func msgAgentKeyEnvFileWritten(path string) string {
+	return fmt.Sprintf("Wrote them to %s (mode 600). Set them where the agent runs.", path)
+}
+
+func msgAgentKeyNotSaved(agent, id string) string {
+	return fmt.Sprintf("The key is not printed, and the server shows it only once. "+
+		"To save the settings, revoke this key with `%[1]s agent keys revoke %[2]s %[3]s`, "+
+		"then run `%[1]s agent keys create %[2]s <key-name> --env-file <path>`.", buildinfo.BinaryName, agent, id)
+}
+
+func errAgentKeyEnvFile(path, id, agent string, err error) error {
+	return fmt.Errorf("could not write %s: %w. The key was created but not saved: revoke it with `%s agent keys revoke %s %s`", path, err, buildinfo.BinaryName, agent, id)
+}
+
+func errAgentKeyNoSettings(name, id, agent string) error {
+	return fmt.Errorf("created key %s (%s), but the server sent no OTEL_* settings because it has no ingest endpoint. "+
+		"Revoke the key with `%s agent keys revoke %s %s`", name, id, buildinfo.BinaryName, agent, id)
 }
 
 func msgAgentKeyRevoked(keyID string) string {
