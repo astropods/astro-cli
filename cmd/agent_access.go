@@ -87,12 +87,12 @@ func runAgentAccess(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	dep, err := resolveAgentTarget(cmd, at, verbose)
-	if agent := asExternalAgent(err); agent != nil {
-		return runExternalAgentMembers(cmd, agent, at, verbose)
-	}
+	dep, agent, err := resolveAgentOrExternal(cmd, at, verbose)
 	if err != nil {
 		return err
+	}
+	if agent != nil {
+		return runExternalAgentMembers(cmd, agent, at, verbose)
 	}
 
 	var access interfaceAccess

@@ -2499,8 +2499,8 @@ func msgAgentKeyRevoked(keyID string) string {
 	return fmt.Sprintf("Revoked key %s.", keyID)
 }
 
-func msgExternalAgentNotRun(name string) string {
-	return fmt.Sprintf("%s is an external agent, so Astropods does not run it. Commands about a running deployment do not apply to it. Read its traces with `%s agent trace --name %s`.", name, buildinfo.BinaryName, name)
+func errExternalAgentNotRun(name string) error {
+	return fmt.Errorf("%s is an external agent, so Astropods does not run it. Commands about a running deployment do not apply to it. Read its traces with `%s agent trace --name %s`", name, buildinfo.BinaryName, name)
 }
 
 func msgExternalAgentWaitingForTrace() string {

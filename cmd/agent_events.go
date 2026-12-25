@@ -140,23 +140,6 @@ type agentAlertHistoryResponse struct {
 	Deployments []agentDeploymentAlertHistory `json:"deployments"`
 }
 
-// forDeployment keeps what fired on one deployment: its health episodes, and
-// the policy runs on it or on the agent as a whole (agentUID).
-func (r agentAlertHistoryResponse) forDeployment(deploymentID, agentUID string) agentAlertHistoryResponse {
-	out := agentAlertHistoryResponse{Firings: []agentPolicyFiring{}, Deployments: []agentDeploymentAlertHistory{}}
-	for _, f := range r.Firings {
-		if f.EntityID == deploymentID || (agentUID != "" && f.EntityID == agentUID) {
-			out.Firings = append(out.Firings, f)
-		}
-	}
-	for _, d := range r.Deployments {
-		if d.DeploymentID == deploymentID {
-			out.Deployments = append(out.Deployments, d)
-		}
-	}
-	return out
-}
-
 // alertRow is one line of agent alerts: a health episode or a policy run.
 type alertRow struct {
 	fired, ended, status, kind, severity, source, title string
@@ -192,13 +175,15 @@ func (r agentAlertHistoryResponse) rows() []alertRow {
 	return rows
 }
 
+type deploymentAlertHistoryResponse struct {
+	Episodes []deploymentAlertEpisode `json:"episodes"`
+}
+
 // deploymentAlertHistory reads GET /deployments/:id/alerts/history: the
 // deployment's health episodes, without policy runs.
 func deploymentAlertHistory(cmd *cobra.Command, deploymentID string, q url.Values, at AccountToken, verbose bool) (agentAlertHistoryResponse, int, error) {
 	u := fmt.Sprintf("%s/api/v1/deployments/%s/alerts/history?%s", agentBaseURL(), url.PathEscape(deploymentID), q.Encode())
-	var body struct {
-		Episodes []deploymentAlertEpisode `json:"episodes"`
-	}
+	var body deploymentAlertHistoryResponse
 	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &body)
 	return agentAlertHistoryResponse{
 		Firings:     []agentPolicyFiring{},
@@ -222,30 +207,25 @@ func runAgentAlerts(cmd *cobra.Command, _ []string) error {
 
 	q := url.Values{}
 	q.Set("window", window.String())
-	u := apiPath(agentBaseURL(), at.Account, "agents", url.PathEscape(target.Name), "alerts", "history") + "?" + q.Encode()
+	agentQuery := url.Values{"window": q["window"]}
+	if !target.external() {
+		// A hosted target is one deployment. The server keeps the runs on it
+		// or on the agent as a whole, and that deployment's health history.
+		agentQuery.Set("deployment_id", target.DeploymentID)
+	}
+	u := apiPath(agentBaseURL(), at.Account, "agents", url.PathEscape(target.Name), "alerts", "history") + "?" + agentQuery.Encode()
 	var result agentAlertHistoryResponse
 	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &result)
-	fromAgent := true
 	if isNotFound(status, err) && !target.external() {
 		// A deployment of another account's agent has no agent record in this
 		// account. Its own route still has its health alerts.
 		result, status, err = deploymentAlertHistory(cmd, target.DeploymentID, q, at, verbose)
-		fromAgent = false
 	}
 	if isNotFound(status, err) {
 		return target.notFound(at.Account)
 	}
 	if err != nil {
 		return err
-	}
-	// The agent route serves the whole agent. A hosted target is one deployment.
-	if fromAgent && !target.external() {
-		uid := ""
-		var agent agentRecord
-		if _, err := apiCall(cmd.Context(), http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents", url.PathEscape(target.Name)), nil, at.Token, verbose, &agent); err == nil {
-			uid = agent.UID
-		}
-		result = result.forDeployment(target.DeploymentID, uid)
 	}
 
 	w := cmd.OutOrStdout()

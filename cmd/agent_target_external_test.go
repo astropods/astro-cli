@@ -14,6 +14,8 @@ const (
 	extAgentUID  = "4329952d-9f5e-4c1a-8f43-2b8f1c7d6e01"
 )
 
+var deploymentNotFound = opsReply{http.StatusNotFound, map[string]any{"error": "deployment not found"}}
+
 var extAgentRecord = map[string]any{
 	"account": "testaccount", "name": "ext-agent", "uid": extAgentUID,
 	"agent_type": "external", "last_trace_at": "2026-12-20T10:00:00Z", "versions": []any{},
@@ -58,11 +60,29 @@ func TestResolveAgentTargetFindsAnExternalAgent(t *testing.T) {
 		},
 		{
 			name: "by uid", flag: "id", value: extAgentUID, wantExt: true,
-			replies: map[string]opsReply{"GET /api/v1/agents/testaccount": {http.StatusOK, map[string]any{"agents": []any{
-				map[string]any{"name": "my-agent", "agent_type": "hosted"},
-				map[string]any{"name": "ext-agent", "agent_type": "external"},
-			}}}},
-			wantReqs: []string{"GET /api/v1/deployments/" + extAgentUID, "GET /api/v1/agents/testaccount", "GET " + extAgentPath},
+			replies: map[string]opsReply{
+				"GET /api/v1/deployments/" + extAgentUID: deploymentNotFound,
+				"GET /api/v1/agents/testaccount": {http.StatusOK, map[string]any{"agents": []any{
+					map[string]any{"name": "my-agent", "agent_type": "hosted", "uid": "5a1d0c6e-0000-4000-8000-000000000001"},
+					extAgentRecord,
+				}}},
+			},
+			wantReqs: []string{"GET /api/v1/deployments/" + extAgentUID, "GET /api/v1/agents/testaccount"},
+		},
+		{
+			name: "a uid that fails with another status reads no agent list", flag: "id", value: extAgentUID,
+			replies:  map[string]opsReply{"GET /api/v1/deployments/" + extAgentUID: {http.StatusInternalServerError, map[string]any{"error": "boom"}}},
+			wantErr:  errAgentDeploymentNotFoundForID(extAgentUID),
+			wantReqs: []string{"GET /api/v1/deployments/" + extAgentUID},
+		},
+		{
+			name: "a failed agent list is the error", flag: "id", value: extAgentUID,
+			replies: map[string]opsReply{
+				"GET /api/v1/deployments/" + extAgentUID: deploymentNotFound,
+				"GET /api/v1/agents/testaccount":         {http.StatusInternalServerError, map[string]any{"error": "list failed"}},
+			},
+			wantErr:  &apiError{},
+			wantReqs: []string{"GET /api/v1/deployments/" + extAgentUID, "GET /api/v1/agents/testaccount"},
 		},
 		{
 			name: "a hosted agent with no deployment keeps the not-found error", flag: "name", value: "draft",
@@ -89,19 +109,32 @@ func TestResolveAgentTargetFindsAnExternalAgent(t *testing.T) {
 			registerAgentTargetFlags(cmd)
 			require.NoError(t, cmd.Flags().Set(tc.flag, tc.value))
 
-			_, err := resolveAgentTarget(cmd, AccountToken{Account: "testaccount", Token: "token"}, false)
-			require.Error(t, err)
-			agent := asExternalAgent(err)
+			at := AccountToken{Account: "testaccount", Token: "token"}
+			dep, agent, err := resolveAgentOrExternal(cmd, at, false)
+			assert.Nil(t, dep)
 			if tc.wantExt {
+				require.NoError(t, err)
 				require.NotNil(t, agent)
 				assert.Equal(t, "ext-agent", agent.Name)
 				assert.Equal(t, extAgentUID, agent.UID)
-				assert.Equal(t, msgExternalAgentNotRun("ext-agent"), err.Error())
 			} else {
 				assert.Nil(t, agent)
-				assert.Equal(t, tc.wantErr.Error(), err.Error())
+				require.Error(t, err)
+				if _, isAPIError := tc.wantErr.(*apiError); isAPIError {
+					var apiErr *apiError
+					assert.ErrorAs(t, err, &apiErr)
+				} else {
+					assert.Equal(t, tc.wantErr.Error(), err.Error())
+				}
 			}
 			assert.Equal(t, tc.wantReqs, paths(*got))
+
+			// The deployment-only resolver turns the agent into the 'not run' error.
+			*got = nil
+			if tc.wantExt {
+				_, err := resolveAgentTarget(cmd, at, false)
+				assert.Equal(t, errExternalAgentNotRun("ext-agent").Error(), err.Error())
+			}
 		})
 	}
 }
@@ -120,7 +153,7 @@ func TestDeploymentCommandsRefuseAnExternalAgent(t *testing.T) {
 			}
 			_, err := runAgentOp(t, cmd, flags, args...)
 			require.Error(t, err)
-			assert.Equal(t, msgExternalAgentNotRun("ext-agent"), err.Error())
+			assert.Equal(t, errExternalAgentNotRun("ext-agent").Error(), err.Error())
 			assert.Equal(t, []string{"GET " + extAgentPath}, paths(*got))
 		})
 	}
@@ -286,17 +319,14 @@ func TestFindExternalAgentByUIDReadsEveryPage(t *testing.T) {
 				}})(w, r)
 				return
 			}
-			jsonHandler(http.StatusOK, map[string]any{"has_more": false, "agents": []any{
-				map[string]any{"name": "ext-agent", "agent_type": "external"},
-			}})(w, r)
-		case extAgentPath:
-			jsonHandler(http.StatusOK, extAgentRecord)(w, r)
+			jsonHandler(http.StatusOK, map[string]any{"has_more": false, "agents": []any{extAgentRecord}})(w, r)
 		default:
 			jsonHandler(http.StatusNotImplemented, map[string]any{"error": "unexpected request"})(w, r)
 		}
 	}))
 
-	agent := findExternalAgentByUID(t.Context(), AccountToken{Account: "testaccount", Token: "token"}, extAgentUID, false)
+	agent, err := findExternalAgentByUID(t.Context(), AccountToken{Account: "testaccount", Token: "token"}, extAgentUID, false)
+	require.NoError(t, err)
 	require.NotNil(t, agent)
 	assert.Equal(t, "ext-agent", agent.Name)
 	assert.Equal(t, []string{"limit=100&offset=0", "limit=100&offset=1"}, queries)
@@ -312,6 +342,32 @@ func TestAgentAlertsFallsBackToTheDeploymentRoute(t *testing.T) {
 	out, err := runAgentOp(t, agentAlertsCmd, map[string]string{"name": "my-agent"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"GET " + opsAgent + "/alerts/history", "GET " + opsDeployment + "/alerts/history"}, paths(*got))
+	assert.Equal(t, "deployment_id=dep-abc-123&window=168h0m0s", (*got)[0].Query)
+	assert.Equal(t, "window=168h0m0s", (*got)[1].Query)
 	assert.Contains(t, out, "Out of memory")
 	assert.Contains(t, out, "health")
+}
+
+func TestAgentAccessGetNeedsTheAgentUID(t *testing.T) {
+	// Without the uid the access path would be .../blueprint//access, and its
+	// 404 would say that the agent does not exist.
+	noUID := map[string]any{"account": "testaccount", "name": "ext-agent", "agent_type": "external"}
+	got := setupExternalAgentServer(t, map[string]opsReply{"GET " + extAgentPath: {http.StatusOK, noUID}})
+	_, err := runAgentOp(t, agentAccessGetCmd, map[string]string{"name": "ext-agent"})
+	require.Error(t, err)
+	assert.Equal(t, errExternalAgentNoUID("ext-agent").Error(), err.Error())
+	assert.Equal(t, []string{"GET " + extAgentPath}, paths(*got))
+}
+
+func TestEvalAgentTakesADraftWithNoBuild(t *testing.T) {
+	// agent create makes a draft that is hosted until a key exists. It has no
+	// build, so --agent takes it.
+	draft := map[string]any{"account": "testaccount", "name": "ext-agent", "uid": extAgentUID, "agent_type": "hosted", "versions": []any{}}
+	setupExternalAgentServer(t, map[string]opsReply{"GET " + extAgentPath: {http.StatusOK, draft}})
+	cmd := &cobra.Command{}
+	registerEvalTargetFlags(cmd)
+	require.NoError(t, cmd.Flags().Set("agent", "ext-agent"))
+	target, err := resolveEvalTarget(cmd, AccountToken{Account: "testaccount", Token: "token"}, false)
+	require.NoError(t, err)
+	assert.True(t, target.external())
 }

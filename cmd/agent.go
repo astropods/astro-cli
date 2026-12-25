@@ -299,12 +299,12 @@ func runAgentGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	dep, err := resolveAgentTarget(cmd, at, verbose)
-	if agent := asExternalAgent(err); agent != nil {
-		return printExternalAgent(cmd, agent)
-	}
+	dep, agent, err := resolveAgentOrExternal(cmd, at, verbose)
 	if err != nil {
 		return err
+	}
+	if agent != nil {
+		return printExternalAgent(cmd, agent)
 	}
 
 	full, fullErr := getAgentDeploymentFull(cmd.Context(), dep.ID, at, verbose)

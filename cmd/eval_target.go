@@ -91,14 +91,17 @@ func resolveEvalTarget(cmd *cobra.Command, at AccountToken, verbose bool) (evalT
 // requireExternalAgent stops --agent on an agent that has a blueprint. Its
 // traces are tagged with its deployments, so the agent routes find none and
 // every command would report zero.
+//
+// It tests for a build, not for agent_type external: a draft from agent create
+// is hosted until it has a key, has no deployment to use instead, and gets its
+// traces on the agent routes once a key sends them.
 func requireExternalAgent(cmd *cobra.Command, at AccountToken, name string, verbose bool) error {
-	var agent blueprintItem
-	status, err := apiCall(cmd.Context(), http.MethodGet, apiPath(evalBaseURL(), at.Account, "agents", name), nil, at.Token, verbose, &agent)
-	if status == http.StatusNotFound {
-		return errExternalAgentNotFound(name, at.Account)
-	}
+	agent, _, err := getAgentRecord(cmd.Context(), evalBaseURL(), at, name, verbose)
 	if err != nil {
 		return err
+	}
+	if agent == nil {
+		return errExternalAgentNotFound(name, at.Account)
 	}
 	if len(agent.Versions) > 0 {
 		return errAgentHasBlueprint(name)
