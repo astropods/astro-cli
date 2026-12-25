@@ -123,7 +123,11 @@ func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 			continue
 		}
 		if rel == filepath.Base(specPath) {
-			data = specWithoutSecretDefaults(data)
+			var ok bool
+			if data, ok = specWithoutSecretDefaults(data); !ok {
+				logSkippedBlueprintFile(verbose, rel, "its secret defaults could not be removed")
+				continue
+			}
 		}
 		if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
 			logSkippedBlueprintFile(verbose, rel, "it is not UTF-8 text")
@@ -142,20 +146,22 @@ func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 // specWithoutSecretDefaults returns data, or, when the spec sets a default on
 // a secret input, the spec re-encoded without those defaults. The re-encoding
 // drops comments and layout, so it happens only when a secret would leak.
-func specWithoutSecretDefaults(data []byte) []byte {
+// It returns false when the defaults cannot be removed: the caller must then
+// not send the spec, rather than send it empty or with the secret.
+func specWithoutSecretDefaults(data []byte) ([]byte, bool) {
 	var original, stripped map[string]any
 	if yaml.Unmarshal(data, &original) != nil || yaml.Unmarshal(data, &stripped) != nil {
-		return data
+		return data, true
 	}
 	spec.StripSecretDefaults(stripped)
 	if reflect.DeepEqual(original, stripped) {
-		return data
+		return data, true
 	}
 	out, err := yaml.Marshal(stripped)
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	return out
+	return out, true
 }
 
 // loadGitignore reads the patterns of root's .gitignore. Nested .gitignore
