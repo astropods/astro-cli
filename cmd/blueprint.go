@@ -359,7 +359,6 @@ type blueprintMetrics struct {
 }
 
 type blueprintItem struct {
-	UID        string                    `json:"uid,omitempty"`
 	Account    string                    `json:"account"`
 	Name       string                    `json:"name"`
 	Visibility string                    `json:"visibility"`
@@ -373,6 +372,9 @@ type blueprintItem struct {
 	LastTraceAt *time.Time `json:"last_trace_at,omitempty"`
 }
 
+// agentTypeExternal is the agent_type of an agent that runs outside Astropods.
+const agentTypeExternal = "external"
+
 // external reports whether the agent runs outside Astropods. A server that
 // sends no agent_type is older than the field, so an agent with no build
 // counts as external there, as it did before.
@@ -382,8 +384,6 @@ func (bp blueprintItem) external() bool {
 	}
 	return len(bp.Versions) == 0
 }
-
-const agentTypeExternal = "external"
 
 // blueprintEffectiveBody mirrors the client's getBlueprintReadme priority:
 // latest version's agent_card.body > draft_card.body > latest version's readme.
@@ -428,21 +428,16 @@ func runBlueprintList(cmd *cobra.Command, _ []string) error {
 	}
 
 	archived, _ := cmd.Flags().GetBool("archived")
-	u := apiPath(blueprintBaseURL(), at.Account, "agents")
-	if archived {
-		u += "?archived=true"
-	}
-	var result listBlueprintsResponse
-	if _, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &result); err != nil {
+	agents, err := listAccountAgents(cmd.Context(), blueprintBaseURL(), at, verbose, archived)
+	if err != nil {
 		return err
 	}
 
 	// An external agent has no blueprint, so the list leaves it out. Only the
-	// server's agent_type says so: without it a draft looks the same, and
-	// main shows drafts as pending.
-	listed := len(result.Agents)
-	result.Agents = slices.DeleteFunc(result.Agents, func(bp blueprintItem) bool { return bp.AgentType == agentTypeExternal })
-	result.Count -= listed - len(result.Agents)
+	// server's agent_type says so: without it, a draft (an agent with no
+	// build, shown as pending) looks the same.
+	agents = slices.DeleteFunc(agents, func(bp blueprintItem) bool { return bp.AgentType == agentTypeExternal })
+	result := listBlueprintsResponse{Agents: agents, Count: len(agents)}
 
 	w := cmd.OutOrStdout()
 

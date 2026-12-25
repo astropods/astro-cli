@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -459,11 +458,11 @@ func runAgentDeploymentList(cmd *cobra.Command, _ []string) error {
 
 // externalAgent is one external agent in agent list. Status is waiting
 // (no trace yet), active (a trace in the last day) or idle, as on the web
-// app's agent card.
+// app's agent card. Only the table shows it: the JSON gives last_trace_at,
+// so a script does not depend on this machine's clock.
 type externalAgent struct {
 	Name        string     `json:"name"`
-	UID         string     `json:"uid"`
-	Status      string     `json:"status"`
+	Status      string     `json:"-"`
 	LastTraceAt *time.Time `json:"last_trace_at,omitempty"`
 }
 
@@ -512,7 +511,7 @@ type agentListResponse struct {
 	Deployments []agentDeployment `json:"deployments"`
 	Count       int               `json:"count"`
 	// ExternalAgents keeps the names for scripts that read them;
-	// ExternalAgentDetails adds each one's uid, status and last trace.
+	// ExternalAgentDetails adds each one's last trace.
 	ExternalAgents       []string        `json:"external_agents"`
 	ExternalAgentDetails []externalAgent `json:"external_agent_details"`
 }
@@ -521,48 +520,52 @@ type agentListResponse struct {
 // (maxBlueprintListLimit in astro-server handlers/list_filters.go).
 const agentListPageSize = 100
 
-// listAccountAgents reads every page of the account's active agents. The
-// server sends 50 a page when no limit is given, so one read can miss agents.
-func listAccountAgents(ctx context.Context, at AccountToken, verbose bool) ([]blueprintItem, error) {
-	var all []blueprintItem
-	for {
+// listAccountAgents reads every page of the account's agents from baseURL:
+// the archived ones when archived is set, else the active ones. The server
+// sends 50 a page when no limit is given, so one read can miss agents.
+//
+// The offset counts the rows read so far. If an agent is added or archived
+// while it pages, a row can move across a page edge: a name read twice is
+// kept once, and a row that moves back past the offset is missed.
+func listAccountAgents(ctx context.Context, baseURL string, at AccountToken, verbose, archived bool) ([]blueprintItem, error) {
+	all := []blueprintItem{}
+	seen := map[string]bool{}
+	for offset := 0; ; {
 		q := url.Values{}
+		if archived {
+			q.Set("archived", "true")
+		}
 		q.Set("limit", strconv.Itoa(agentListPageSize))
-		q.Set("offset", strconv.Itoa(len(all)))
+		q.Set("offset", strconv.Itoa(offset))
 		var page listBlueprintsResponse
-		if _, err := apiCall(ctx, http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents")+"?"+q.Encode(), nil, at.Token, verbose, &page); err != nil {
+		if _, err := apiCall(ctx, http.MethodGet, apiPath(baseURL, at.Account, "agents")+"?"+q.Encode(), nil, at.Token, verbose, &page); err != nil {
 			return nil, err
 		}
-		all = append(all, page.Agents...)
-		if len(page.Agents) == 0 || len(all) >= page.Count {
+		offset += len(page.Agents)
+		for _, a := range page.Agents {
+			if !seen[a.Name] {
+				seen[a.Name] = true
+				all = append(all, a)
+			}
+		}
+		if len(page.Agents) == 0 || offset >= page.Count {
 			return all, nil
 		}
 	}
 }
 
 // listExternalAgents returns the account's active external agents, from the
-// agent_type and last_trace_at of the agent list. The list has no uid, so it
-// reads each external agent once for it.
+// agent_type and last_trace_at of the agent list.
 func listExternalAgents(ctx context.Context, at AccountToken, verbose bool, now time.Time) ([]externalAgent, error) {
-	listed, err := listAccountAgents(ctx, at, verbose)
+	listed, err := listAccountAgents(ctx, agentBaseURL(), at, verbose, false)
 	if err != nil {
 		return nil, err
 	}
 	agents := []externalAgent{}
 	for _, a := range listed {
-		if !a.external() {
-			continue
+		if a.external() {
+			agents = append(agents, externalAgent{Name: a.Name, Status: externalAgentStatus(a.LastTraceAt, now), LastTraceAt: a.LastTraceAt})
 		}
-		var detail blueprintItem
-		if _, err := apiCall(ctx, http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents", a.Name), nil, at.Token, verbose, &detail); err != nil {
-			return nil, err
-		}
-		agents = append(agents, externalAgent{
-			Name:        a.Name,
-			UID:         detail.UID,
-			Status:      externalAgentStatus(a.LastTraceAt, now),
-			LastTraceAt: a.LastTraceAt,
-		})
 	}
 	return agents, nil
 }
@@ -599,7 +602,8 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 
 	cyan := color.New(theme.PrimaryFatihAttr)
 	dim := color.New(color.Faint)
-	statusW, blueprintW, envW, idW := len("Status"), len("Blueprint"), len("Environment"), 11
+	const tableIDWidth = 11
+	statusW, blueprintW, envW := len("Status"), len("Blueprint"), len("Environment")
 	for _, d := range deployments.Deployments {
 		statusW = max(statusW, len(d.Status))
 		blueprintW = max(blueprintW, min(len(d.Name), 20))
@@ -607,10 +611,9 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 	}
 	for _, a := range external {
 		statusW = max(statusW, len(externalAgentStatusLabel(a, now)))
-		idW = max(idW, len(a.UID))
 	}
 	const typeW = len("external")
-	dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n", tableTimeWidth, "Deployed", tableBuildWidth, "Build", statusW, "Status", typeW, "Type", blueprintW, "Blueprint", envW, "Environment", idW, "ID", "Name") //nolint:errcheck,gosec
+	dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n", tableTimeWidth, "Deployed", tableBuildWidth, "Build", statusW, "Status", typeW, "Type", blueprintW, "Blueprint", envW, "Environment", tableIDWidth, "ID", "Name") //nolint:errcheck,gosec
 	for _, d := range deployments.Deployments {
 		dim.Fprintf(w, "%-*s  %-*s  ", tableTimeWidth, truncate(d.CreatedAt, tableTimeWidth), tableBuildWidth, truncate(d.BuildID, tableBuildWidth)) //nolint:errcheck,gosec
 		deploymentStatusColor(d.Status).Fprintf(w, "%-*s  ", statusW, d.Status)                                                                      //nolint:errcheck,gosec
@@ -618,16 +621,16 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 		if environment == "" {
 			environment = "—"
 		}
-		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "hosted", blueprintW, truncate(d.Name, blueprintW), envW, environment, idW, d.ID) //nolint:errcheck,gosec
-		cyan.Fprintf(w, "%s\n", d.DisplayName)                                                                                              //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "hosted", blueprintW, truncate(d.Name, blueprintW), envW, environment, tableIDWidth, d.ID) //nolint:errcheck,gosec
+		cyan.Fprintf(w, "%s\n", d.DisplayName)                                                                                                       //nolint:errcheck,gosec
 	}
-	// An external agent has no deployment, build, blueprint or environment.
-	// Its ID is the agent's uid.
+	// An external agent has no deployment, build, blueprint, environment or
+	// deployment ID.
 	for _, a := range external {
-		dim.Fprintf(w, "%-*s  %-*s  ", tableTimeWidth, "—", tableBuildWidth, "—")                                          //nolint:errcheck,gosec
-		externalStatusColor(a.Status).Fprintf(w, "%-*s  ", statusW, externalAgentStatusLabel(a, now))                      //nolint:errcheck,gosec
-		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "external", blueprintW, "—", envW, "—", idW, cmp.Or(a.UID, "—")) //nolint:errcheck,gosec
-		cyan.Fprintf(w, "%s\n", a.Name)                                                                                    //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  ", tableTimeWidth, "—", tableBuildWidth, "—")                                    //nolint:errcheck,gosec
+		externalStatusColor(a.Status).Fprintf(w, "%-*s  ", statusW, externalAgentStatusLabel(a, now))                //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "external", blueprintW, "—", envW, "—", tableIDWidth, "—") //nolint:errcheck,gosec
+		cyan.Fprintf(w, "%s\n", a.Name)                                                                              //nolint:errcheck,gosec
 	}
 	return nil
 }

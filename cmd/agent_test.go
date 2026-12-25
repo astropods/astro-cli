@@ -1085,15 +1085,15 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 			name:   "reads agent_type and last_trace_at",
 			agents: typed,
 			wantExternal: []externalAgent{
-				{Name: "ext-new", UID: "uid-ext-new", Status: externalStatusWaiting},
-				{Name: "ext-active", UID: "uid-ext-active", Status: externalStatusActive, LastTraceAt: &recent},
-				{Name: "ext-idle", UID: "uid-ext-idle", Status: externalStatusIdle, LastTraceAt: &old},
+				{Name: "ext-new", Status: externalStatusWaiting},
+				{Name: "ext-active", Status: externalStatusActive, LastTraceAt: &recent},
+				{Name: "ext-idle", Status: externalStatusIdle, LastTraceAt: &old},
 			},
 		},
 		{
 			name:         "an older server with no agent_type: an agent with no build is external",
 			agents:       untyped,
-			wantExternal: []externalAgent{{Name: "ext-new", UID: "uid-ext-new", Status: externalStatusWaiting}},
+			wantExternal: []externalAgent{{Name: "ext-new", Status: externalStatusWaiting}},
 		},
 	}
 	for _, tc := range cases {
@@ -1105,9 +1105,7 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 				case strings.HasSuffix(r.URL.Path, "/agents/testaccount"):
 					body = tc.agents
 				case strings.HasPrefix(r.URL.Path, "/api/v1/agents/testaccount/"):
-					name := strings.TrimPrefix(r.URL.Path, "/api/v1/agents/testaccount/")
-					detailReads = append(detailReads, name)
-					body = map[string]any{"name": name, "uid": "uid-" + name}
+					detailReads = append(detailReads, r.URL.Path)
 				}
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(body) //nolint:errcheck
@@ -1124,11 +1122,10 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 			var wantReads []string
 			for _, a := range tc.wantExternal {
 				wantReads = append(wantReads, a.Name)
-				assert.Contains(t, out, a.UID)
 				assert.Contains(t, out, externalAgentStatusLabel(a, time.Now()))
 			}
 			assert.Equal(t, len(tc.wantExternal), strings.Count(out, "external"), "only the external agents get the type")
-			assert.Equal(t, wantReads, detailReads, "reads only the external agents, once each, for the uid")
+			assert.Empty(t, detailReads, "the agent list has all it needs: no read for each agent")
 
 			jsonBuf := &bytes.Buffer{}
 			agentListCmd.SetOut(jsonBuf)
@@ -1138,12 +1135,17 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 			var got agentListResponse
 			require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &got))
 			assert.Equal(t, wantReads, got.ExternalAgents, "external_agents keeps the names")
+			var raw struct {
+				Details []map[string]any `json:"external_agent_details"`
+			}
+			require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &raw))
+			for _, d := range raw.Details {
+				assert.NotContains(t, d, "status", "the status depends on the local clock, so only the table shows it")
+			}
 			require.Len(t, got.ExternalAgentDetails, len(tc.wantExternal))
 			for i, want := range tc.wantExternal {
 				gotAgent := got.ExternalAgentDetails[i]
 				assert.Equal(t, want.Name, gotAgent.Name)
-				assert.Equal(t, want.UID, gotAgent.UID)
-				assert.Equal(t, want.Status, gotAgent.Status)
 				if want.LastTraceAt == nil {
 					assert.Nil(t, gotAgent.LastTraceAt)
 				} else {
@@ -1191,9 +1193,6 @@ func TestAgentListReadsEveryAgentPage(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/agents/testaccount"):
 			asked = append(asked, r.URL.Query())
 			body = map[string]any{"count": 2, "agents": pages[r.URL.Query().Get("offset")]}
-		case strings.HasPrefix(r.URL.Path, "/api/v1/agents/testaccount/"):
-			name := strings.TrimPrefix(r.URL.Path, "/api/v1/agents/testaccount/")
-			body = map[string]any{"name": name, "uid": "uid-" + name}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(body) //nolint:errcheck
@@ -1204,9 +1203,27 @@ func TestAgentListReadsEveryAgentPage(t *testing.T) {
 	agentListCmd.SetContext(context.Background())
 	require.NoError(t, runAgentList(agentListCmd, nil))
 	assert.Contains(t, buf.String(), "ext-late")
-	assert.Contains(t, buf.String(), "uid-ext-late")
 	require.Len(t, asked, 2, "reads pages until it has count agents")
 	assert.Equal(t, "100", asked[0].Get("limit"))
 	assert.Equal(t, "0", asked[0].Get("offset"))
 	assert.Equal(t, "1", asked[1].Get("offset"))
+}
+
+// An agent added while the list pages moves a row across the page edge, so
+// the next page starts with a row already read. agent list shows it once.
+func TestListAccountAgentsKeepsEachNameOnce(t *testing.T) {
+	pages := map[string]map[string]any{
+		"0": {"count": 2, "agents": []any{map[string]any{"name": "ext-a", "agent_type": "external"}}},
+		"1": {"count": 3, "agents": []any{map[string]any{"name": "ext-a", "agent_type": "external"}, map[string]any{"name": "ext-b", "agent_type": "external"}}},
+	}
+	setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		jsonHandler(http.StatusOK, pages[r.URL.Query().Get("offset")])(w, r)
+	}))
+	got, err := listAccountAgents(context.Background(), agentBaseURL(), AccountToken{Account: "testaccount"}, false, false)
+	require.NoError(t, err)
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Name)
+	}
+	assert.Equal(t, []string{"ext-a", "ext-b"}, names)
 }
