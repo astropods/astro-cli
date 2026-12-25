@@ -28,8 +28,8 @@ const (
 var blueprintBuildsCmd = &cobra.Command{
 	Use:   "builds",
 	Short: "List and inspect a blueprint's builds",
-	Args:  cobra.NoArgs,
-	RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var blueprintBuildsListCmd = &cobra.Command{

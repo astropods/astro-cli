@@ -40,8 +40,8 @@ var billingCmd = &cobra.Command{
 	Use:   "billing",
 	Short: "Inspect spend, credit, and billing status",
 	Long:  "Read the active account's plan, spend, remaining credit, spend controls, and invoices.",
-	Args:  cobra.NoArgs,
-	RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var billingGetCmd = &cobra.Command{

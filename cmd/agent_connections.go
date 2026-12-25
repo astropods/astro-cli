@@ -14,8 +14,8 @@ import (
 var agentConnectionsCmd = &cobra.Command{
 	Use:   "connections",
 	Short: "Show and change which of your connections an agent can use",
-	Args:  cobra.NoArgs,
-	RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var agentConnectionsListCmd = &cobra.Command{

@@ -651,8 +651,8 @@ func newGatewayProfileCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "profile",
 		Short: "Get the device profile that sets up a provider's developer tools on managed devices",
-		Args:  cobra.NoArgs,
-		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		Args:  subcommandArgs,
+		RunE:  runGroupHelp,
 	}
 	download := &cobra.Command{
 		Use:   "download <provider>",

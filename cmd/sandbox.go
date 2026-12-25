@@ -13,6 +13,8 @@ var sandboxCmd = &cobra.Command{
 	Use:   "sandbox",
 	Short: "List and open a shell in an agent's sandboxes",
 	Long:  "List and open a shell in an agent's sandboxes. With --id, --env or --name, the sandboxes of that deployed agent. Without them, the sandboxes your 'ast dev' session holds, so run 'ast dev' in another terminal first.",
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var sandboxListCmd = &cobra.Command{

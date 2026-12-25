@@ -45,6 +45,8 @@ var agentCreateCmd = &cobra.Command{
 var agentKeysCmd = &cobra.Command{
 	Use:   "keys",
 	Short: "Manage an external agent's ingest keys",
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var agentKeysListCmd = &cobra.Command{

@@ -100,8 +100,8 @@ var blueprintCmd = &cobra.Command{
 	Aliases: []string{"bp"},
 	Short:   "Manage the blueprints of hosted agents",
 	Long:    "A blueprint is the versioned build definition of a hosted agent. Each agent has at most one blueprint. An external agent has none.",
-	Args:    cobra.NoArgs,
-	RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:    subcommandArgs,
+	RunE:    runGroupHelp,
 }
 
 var blueprintListCmd = &cobra.Command{

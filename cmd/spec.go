@@ -11,8 +11,8 @@ import (
 var specCmd = &cobra.Command{
 	Use:   "spec",
 	Short: "Validate and explain astropods.yml spec files",
-	Args:  cobra.NoArgs,
-	RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	Args:  subcommandArgs,
+	RunE:  runGroupHelp,
 }
 
 var explainCmd = &cobra.Command{

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,9 +33,41 @@ var rootCmd = &cobra.Command{
 
 Build, push, and develop AI agents.`,
 	Version:       "placeholder",
+	Args:          subcommandArgs,
+	RunE:          runGroupHelp,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 }
+
+// subcommandArgs is the Args of every command group. Cobra rejects an unknown
+// subcommand only at the root: a group with no Args takes it as an argument and
+// prints its help with exit code 0. A command the docs list that is newer than
+// this CLI then looks like a missing feature.
+func subcommandArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	verbose, _ := cmd.Root().PersistentFlags().GetBool("verbose")
+	return errUnknownCommand(cmd.CommandPath(), args[0], commandSuggestions(cmd, args[0]), newerRelease(verbose))
+}
+
+// commandSuggestions returns the subcommands of cmd whose names are near name,
+// sorted, with the defaults Cobra uses for its own unknown-command error.
+func commandSuggestions(cmd *cobra.Command, name string) []string {
+	if cmd.DisableSuggestions {
+		return nil
+	}
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	suggestions := cmd.SuggestionsFor(name)
+	slices.Sort(suggestions)
+	return suggestions
+}
+
+// runGroupHelp is the RunE of every command group: with no subcommand it shows
+// the group's help.
+func runGroupHelp(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 
 func Execute() {
 	if err := buildinfo.Validate(); err != nil {
