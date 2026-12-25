@@ -299,9 +299,12 @@ func runAgentGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	dep, err := resolveAgentTarget(cmd, at, verbose)
+	dep, agent, err := resolveAgentOrExternal(cmd, at, verbose)
 	if err != nil {
 		return err
+	}
+	if agent != nil {
+		return printExternalAgent(cmd, agent)
 	}
 
 	full, fullErr := getAgentDeploymentFull(cmd.Context(), dep.ID, at, verbose)
@@ -389,6 +392,30 @@ func runAgentGet(cmd *cobra.Command, args []string) error {
 		}
 	}
 	printAlerts(w, alerts)
+	return nil
+}
+
+// printExternalAgent is agent get for an agent that Astropods does not run:
+// what the agent record holds, and where its data is.
+func printExternalAgent(cmd *cobra.Command, agent *agentRecord) error {
+	w := cmd.OutOrStdout()
+	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
+		return writeJSON(w, agent)
+	}
+	bold := lipgloss.NewStyle().Bold(true)
+	dim := lipgloss.NewStyle().Faint(true)
+
+	lastTrace := msgExternalAgentWaitingForTrace()
+	if agent.LastTraceAt != nil {
+		lastTrace = agent.LastTraceAt.Format(time.RFC3339)
+	}
+	fmt.Fprintln(w, bold.Render(agent.Name)+"  "+dim.Render(agent.Account)) //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Type:       %s\n", agent.AgentType)                   //nolint:errcheck,gosec
+	fmt.Fprintf(w, "  Last trace: %s\n", lastTrace)                         //nolint:errcheck,gosec
+	if agent.UID != "" {
+		fmt.Fprintf(w, "  UID:        %s\n", dim.Render(agent.UID)) //nolint:errcheck,gosec
+	}
+	fmt.Fprintf(w, "  %s\n", dim.Render(msgExternalAgentGetHint(agent.Name))) //nolint:errcheck,gosec
 	return nil
 }
 

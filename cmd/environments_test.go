@@ -328,11 +328,11 @@ func TestFindDeploymentByTargetWithSeveralAgentsOfOneBlueprint(t *testing.T) {
 	cmd.SetContext(context.Background())
 	at := AccountToken{Account: "testaccount"}
 
-	dep, err := findDeploymentByTarget(cmd, "Mybot QA", at, false)
+	dep, _, err := findDeploymentByTarget(cmd, "Mybot QA", at, false)
 	require.NoError(t, err, "an exact display name is unique, so it still resolves")
 	assert.Equal(t, "dep-2", dep.ID)
 
-	_, err = findDeploymentByTarget(cmd, "mybot", at, false)
+	_, _, err = findDeploymentByTarget(cmd, "mybot", at, false)
 	require.EqualError(t, err, errAgentTargetAmbiguous("mybot", []string{
 		"Mybot  --id dep-1  --env main",
 		"Mybot QA  --id dep-2  --env qa",

@@ -40,12 +40,19 @@ type agentDeploymentFullResponse struct {
 }
 
 func getAgentDeploymentFull(ctx context.Context, id string, at AccountToken, verbose bool) (*agentDeploymentFull, error) {
+	dep, _, err := readAgentDeploymentFull(ctx, id, at, verbose)
+	return dep, err
+}
+
+// readAgentDeploymentFull is getAgentDeploymentFull that also returns the HTTP status.
+func readAgentDeploymentFull(ctx context.Context, id string, at AccountToken, verbose bool) (*agentDeploymentFull, int, error) {
 	u := fmt.Sprintf("%s/api/v1/deployments/%s", agentBaseURL(), url.PathEscape(id))
 	var result agentDeploymentFullResponse
-	if _, err := apiCall(ctx, http.MethodGet, u, nil, at.Token, verbose, &result); err != nil {
-		return nil, err
+	status, err := apiCall(ctx, http.MethodGet, u, nil, at.Token, verbose, &result)
+	if err != nil {
+		return nil, status, err
 	}
-	return &result.Deployment, nil
+	return &result.Deployment, status, nil
 }
 
 func messagingEndpoint(urls []serviceEndpointInfo) *serviceEndpointInfo {
