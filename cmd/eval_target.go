@@ -48,8 +48,8 @@ func (t evalTarget) summaryURL(account string) string {
 	return fmt.Sprintf("%s/api/v1/deployments/%s/evaluations/summary", agentBaseURL(), url.PathEscape(t.DeploymentID))
 }
 
-// statusCommand is the eval status command that finds this target's results.
-// eval status requires a target, so the command names the deployment or the agent.
+// statusCommand is the eval status command, with its required target flag,
+// that finds this target's results.
 func (t evalTarget) statusCommand() string {
 	if t.external() {
 		return "eval status --agent " + t.Name
