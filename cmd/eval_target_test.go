@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -139,6 +140,30 @@ func TestEvalTargetFlagsRejectMixedTargets(t *testing.T) {
 		} else {
 			assert.NoError(t, cmd.Execute(), "args %v", tc.args)
 		}
+	}
+}
+
+// The eval status tip after eval run must name a target, because eval status
+// requires one. Each tip must parse as a valid eval status command line.
+func TestEvalTargetStatusCommandNamesTheTarget(t *testing.T) {
+	cases := []struct {
+		target evalTarget
+		want   string
+	}{
+		{target: evalTarget{Name: "coach", DeploymentID: "d1", Label: "coach-dev"}, want: "eval status --id d1"},
+		{target: evalTarget{Name: "bot", Label: "bot"}, want: "eval status --agent bot"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			got := tc.target.statusCommand()
+			require.Equal(t, tc.want, got)
+			cmd := &cobra.Command{Use: "x", RunE: func(*cobra.Command, []string) error { return nil }}
+			registerEvalTargetFlags(cmd)
+			cmd.SetArgs(strings.Fields(got)[2:])
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			assert.NoError(t, cmd.Execute())
+		})
 	}
 }
 
