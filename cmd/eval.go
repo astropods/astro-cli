@@ -88,7 +88,7 @@ var evalRunCmd = &cobra.Command{
 		"With --include-outdated, traces evaluated against an older evaluation set also qualify. " +
 		"With --trace-id, queues that one trace even if it already has a current result. " +
 		"Runs finish in the background: check progress with `eval status`. " +
-		"Use --agent <name> for an external agent, which has no deployment.",
+		"Use --agent <name> for an agent with no deployment: an external agent, or one whose blueprint is not deployed.",
 	Args: agentTargetArgs,
 	RunE: runEvalRun,
 }

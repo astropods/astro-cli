@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -514,6 +515,42 @@ type agentListResponse struct {
 	// ExternalAgentDetails adds each one's last trace.
 	ExternalAgents       []string        `json:"external_agents"`
 	ExternalAgentDetails []externalAgent `json:"external_agent_details"`
+	// NotDeployedAgents are hosted agents with no deployment in the account.
+	NotDeployedAgents []notDeployedAgent `json:"not_deployed_agents"`
+}
+
+// agentStatusNotDeployed is the agent list status of a hosted agent that has
+// no deployment.
+const agentStatusNotDeployed = "not deployed"
+
+// notDeployedAgent is a hosted agent with no deployment. BuildID is its
+// newest build, empty for a draft, which has none.
+type notDeployedAgent struct {
+	Name    string `json:"name"`
+	BuildID string `json:"build_id,omitempty"`
+}
+
+// listNotDeployedAgents returns the hosted agents in listed that have no
+// deployment, a draft included.
+func listNotDeployedAgents(listed []blueprintItem, deployments []agentDeployment) []notDeployedAgent {
+	agents := []notDeployedAgent{}
+	for _, a := range listed {
+		if a.external() || hasDeployment(deployments, a.Name) {
+			continue
+		}
+		agent := notDeployedAgent{Name: a.Name}
+		if v := blueprintLatestVersion(a.Versions); v != nil {
+			agent.BuildID = v.BuildID
+		}
+		agents = append(agents, agent)
+	}
+	return agents
+}
+
+// hasDeployment reports whether the account runs a deployment of the agent.
+// A deployment's name is the name of its agent.
+func hasDeployment(deployments []agentDeployment, name string) bool {
+	return slices.ContainsFunc(deployments, func(d agentDeployment) bool { return d.Name == name })
 }
 
 // agentListPageSize is the largest page GET /api/v1/agents/:account sends
@@ -554,20 +591,16 @@ func listAccountAgents(ctx context.Context, baseURL string, at AccountToken, ver
 	}
 }
 
-// listExternalAgents returns the account's active external agents, from the
+// listExternalAgents returns the external agents in listed, from the
 // agent_type and last_trace_at of the agent list.
-func listExternalAgents(ctx context.Context, at AccountToken, verbose bool, now time.Time) ([]externalAgent, error) {
-	listed, err := listAccountAgents(ctx, agentBaseURL(), at, verbose, false)
-	if err != nil {
-		return nil, err
-	}
+func listExternalAgents(listed []blueprintItem, now time.Time) []externalAgent {
 	agents := []externalAgent{}
 	for _, a := range listed {
 		if a.external() {
 			agents = append(agents, externalAgent{Name: a.Name, Status: externalAgentStatus(a.LastTraceAt, now), LastTraceAt: a.LastTraceAt})
 		}
 	}
-	return agents, nil
+	return agents
 }
 
 // runAgentList prints every agent: each deployment of a hosted agent, then
@@ -581,11 +614,13 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	external, err := listExternalAgents(cmd.Context(), at, verbose, now)
+	listed, err := listAccountAgents(cmd.Context(), agentBaseURL(), at, verbose, false)
 	if err != nil {
 		return err
 	}
+	now := time.Now()
+	external := listExternalAgents(listed, now)
+	notDeployed := listNotDeployedAgents(listed, deployments.Deployments)
 
 	w := cmd.OutOrStdout()
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
@@ -593,9 +628,9 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 		for _, a := range external {
 			names = append(names, a.Name)
 		}
-		return writeJSON(w, agentListResponse{Deployments: deployments.Deployments, Count: deployments.Count, ExternalAgents: names, ExternalAgentDetails: external})
+		return writeJSON(w, agentListResponse{Deployments: deployments.Deployments, Count: deployments.Count, ExternalAgents: names, ExternalAgentDetails: external, NotDeployedAgents: notDeployed})
 	}
-	if deployments.Count == 0 && len(external) == 0 {
+	if deployments.Count == 0 && len(external) == 0 && len(notDeployed) == 0 {
 		fmt.Fprintf(w, "%sNo agents found in account %s%s\n", colorDim, at.Account, colorReset) //nolint:errcheck,gosec
 		return nil
 	}
@@ -612,6 +647,12 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 	for _, a := range external {
 		statusW = max(statusW, len(externalAgentStatusLabel(a, now)))
 	}
+	if len(notDeployed) > 0 {
+		statusW = max(statusW, len(agentStatusNotDeployed))
+	}
+	for _, a := range notDeployed {
+		blueprintW = max(blueprintW, min(len(a.Name), 20))
+	}
 	const typeW = len("external")
 	dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n", tableTimeWidth, "Deployed", tableBuildWidth, "Build", statusW, "Status", typeW, "Type", blueprintW, "Blueprint", envW, "Environment", tableIDWidth, "ID", "Name") //nolint:errcheck,gosec
 	for _, d := range deployments.Deployments {
@@ -623,6 +664,12 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 		}
 		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "hosted", blueprintW, truncate(d.Name, blueprintW), envW, environment, tableIDWidth, d.ID) //nolint:errcheck,gosec
 		cyan.Fprintf(w, "%s\n", d.DisplayName)                                                                                                       //nolint:errcheck,gosec
+	}
+	// A hosted agent that is not deployed has no deployment time, environment
+	// or deployment ID. A draft has no build either.
+	for _, a := range notDeployed {
+		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  ", tableTimeWidth, "—", tableBuildWidth, truncate(cmp.Or(a.BuildID, "—"), tableBuildWidth), statusW, agentStatusNotDeployed, typeW, "hosted", blueprintW, truncate(a.Name, blueprintW), envW, "—", tableIDWidth, "—") //nolint:errcheck,gosec
+		cyan.Fprintf(w, "%s\n", a.Name)                                                                                                                                                                                                                                                 //nolint:errcheck,gosec
 	}
 	// An external agent has no deployment, build, blueprint, environment or
 	// deployment ID.

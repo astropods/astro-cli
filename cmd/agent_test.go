@@ -1064,9 +1064,13 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 		"id": "dep-1", "name": "hosted-bp", "display_name": "hosted-bp", "build_id": "abc12345",
 		"status": "Running", "created_at": "2026-01-01T10:00:00Z",
 	}}, "count": 1}
-	typed := map[string]any{"count": 5, "agents": []any{
+	typed := map[string]any{"count": 6, "agents": []any{
 		map[string]any{"name": "hosted-bp", "agent_type": "hosted", "versions": []any{map[string]any{"build_id": "abc12345"}}},
 		map[string]any{"name": "hosted-draft", "agent_type": "hosted", "versions": []any{}},
+		map[string]any{"name": "pushed-bp", "agent_type": "hosted", "versions": []any{
+			map[string]any{"build_id": "old11111", "published_at": "2026-01-01T10:00:00Z"},
+			map[string]any{"build_id": "new22222", "published_at": "2026-01-02T10:00:00Z"},
+		}},
 		map[string]any{"name": "ext-new", "agent_type": "external", "versions": []any{}},
 		map[string]any{"name": "ext-active", "agent_type": "external", "versions": []any{}, "last_trace_at": recent.Format(time.RFC3339)},
 		map[string]any{"name": "ext-idle", "agent_type": "external", "versions": []any{}, "last_trace_at": old.Format(time.RFC3339)},
@@ -1077,9 +1081,10 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 	}}
 
 	cases := []struct {
-		name         string
-		agents       map[string]any
-		wantExternal []externalAgent
+		name            string
+		agents          map[string]any
+		wantExternal    []externalAgent
+		wantNotDeployed []notDeployedAgent
 	}{
 		{
 			name:   "reads agent_type and last_trace_at",
@@ -1089,11 +1094,13 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 				{Name: "ext-active", Status: externalStatusActive, LastTraceAt: &recent},
 				{Name: "ext-idle", Status: externalStatusIdle, LastTraceAt: &old},
 			},
+			wantNotDeployed: []notDeployedAgent{{Name: "hosted-draft"}, {Name: "pushed-bp", BuildID: "new22222"}},
 		},
 		{
-			name:         "an older server with no agent_type: an agent with no build is external",
-			agents:       untyped,
-			wantExternal: []externalAgent{{Name: "ext-new", Status: externalStatusWaiting}},
+			name:            "an older server with no agent_type: an agent with no build is external",
+			agents:          untyped,
+			wantExternal:    []externalAgent{{Name: "ext-new", Status: externalStatusWaiting}},
+			wantNotDeployed: []notDeployedAgent{},
 		},
 	}
 	for _, tc := range cases {
@@ -1118,7 +1125,20 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 			out := buf.String()
 			assert.Contains(t, out, "Type")
 			assert.Contains(t, out, "hosted-bp")
-			assert.NotContains(t, out, "hosted-draft", "a hosted agent with no deployment is not external")
+			rows := map[string]string{}
+			for line := range strings.Lines(out) {
+				if fields := strings.Fields(line); len(fields) > 0 {
+					rows[fields[len(fields)-1]] = line
+				}
+			}
+			for _, a := range tc.wantNotDeployed {
+				row := rows[a.Name]
+				require.NotEmpty(t, row, "a hosted agent with no deployment is listed")
+				assert.Contains(t, row, agentStatusNotDeployed)
+				assert.Contains(t, row, " hosted ", "a draft and an agent with a build are hosted")
+				assert.Contains(t, row, cmp.Or(a.BuildID, "—"), "the row shows the newest build")
+			}
+			assert.NotContains(t, out, "old11111", "only the newest build shows")
 			var wantReads []string
 			for _, a := range tc.wantExternal {
 				wantReads = append(wantReads, a.Name)
@@ -1135,6 +1155,7 @@ func TestAgentListShowsHostedAndExternalAgents(t *testing.T) {
 			var got agentListResponse
 			require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &got))
 			assert.Equal(t, wantReads, got.ExternalAgents, "external_agents keeps the names")
+			assert.Equal(t, tc.wantNotDeployed, got.NotDeployedAgents)
 			var raw struct {
 				Details []map[string]any `json:"external_agent_details"`
 			}
