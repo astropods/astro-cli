@@ -1175,3 +1175,38 @@ func TestExternalAgentStatusLabel(t *testing.T) {
 		})
 	}
 }
+
+// The account agent list is paged (50 a page by default), so an external
+// agent past the first page must still show.
+func TestAgentListReadsEveryAgentPage(t *testing.T) {
+	deployments := map[string]any{"deployments": []any{}, "count": 0}
+	pages := map[string][]any{
+		"0": {map[string]any{"name": "hosted-bp", "agent_type": "hosted", "versions": []any{map[string]any{"build_id": "abc12345"}}}},
+		"1": {map[string]any{"name": "ext-late", "agent_type": "external", "versions": []any{}}},
+	}
+	var asked []url.Values
+	setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body any = deployments
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/agents/testaccount"):
+			asked = append(asked, r.URL.Query())
+			body = map[string]any{"count": 2, "agents": pages[r.URL.Query().Get("offset")]}
+		case strings.HasPrefix(r.URL.Path, "/api/v1/agents/testaccount/"):
+			name := strings.TrimPrefix(r.URL.Path, "/api/v1/agents/testaccount/")
+			body = map[string]any{"name": name, "uid": "uid-" + name}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(body) //nolint:errcheck
+	}))
+
+	buf := &bytes.Buffer{}
+	agentListCmd.SetOut(buf)
+	agentListCmd.SetContext(context.Background())
+	require.NoError(t, runAgentList(agentListCmd, nil))
+	assert.Contains(t, buf.String(), "ext-late")
+	assert.Contains(t, buf.String(), "uid-ext-late")
+	require.Len(t, asked, 2, "reads pages until it has count agents")
+	assert.Equal(t, "100", asked[0].Get("limit"))
+	assert.Equal(t, "0", asked[0].Get("offset"))
+	assert.Equal(t, "1", asked[1].Get("offset"))
+}

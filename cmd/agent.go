@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -516,16 +517,39 @@ type agentListResponse struct {
 	ExternalAgentDetails []externalAgent `json:"external_agent_details"`
 }
 
+// agentListPageSize is the largest page GET /api/v1/agents/:account sends
+// (maxBlueprintListLimit in astro-server handlers/list_filters.go).
+const agentListPageSize = 100
+
+// listAccountAgents reads every page of the account's active agents. The
+// server sends 50 a page when no limit is given, so one read can miss agents.
+func listAccountAgents(ctx context.Context, at AccountToken, verbose bool) ([]blueprintItem, error) {
+	var all []blueprintItem
+	for {
+		q := url.Values{}
+		q.Set("limit", strconv.Itoa(agentListPageSize))
+		q.Set("offset", strconv.Itoa(len(all)))
+		var page listBlueprintsResponse
+		if _, err := apiCall(ctx, http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents")+"?"+q.Encode(), nil, at.Token, verbose, &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Agents...)
+		if len(page.Agents) == 0 || len(all) >= page.Count {
+			return all, nil
+		}
+	}
+}
+
 // listExternalAgents returns the account's active external agents, from the
 // agent_type and last_trace_at of the agent list. The list has no uid, so it
 // reads each external agent once for it.
 func listExternalAgents(ctx context.Context, at AccountToken, verbose bool, now time.Time) ([]externalAgent, error) {
-	var result listBlueprintsResponse
-	if _, err := apiCall(ctx, http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents"), nil, at.Token, verbose, &result); err != nil {
+	listed, err := listAccountAgents(ctx, at, verbose)
+	if err != nil {
 		return nil, err
 	}
 	agents := []externalAgent{}
-	for _, a := range result.Agents {
+	for _, a := range listed {
 		if !a.external() {
 			continue
 		}
@@ -600,10 +624,10 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 	// An external agent has no deployment, build, blueprint or environment.
 	// Its ID is the agent's uid.
 	for _, a := range external {
-		dim.Fprintf(w, "%-*s  %-*s  ", tableTimeWidth, "—", tableBuildWidth, "—")                             //nolint:errcheck,gosec
-		externalStatusColor(a.Status).Fprintf(w, "%-*s  ", statusW, externalAgentStatusLabel(a, now))         //nolint:errcheck,gosec
-		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "external", blueprintW, "—", envW, "—", idW, a.UID) //nolint:errcheck,gosec
-		cyan.Fprintf(w, "%s\n", a.Name)                                                                       //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  ", tableTimeWidth, "—", tableBuildWidth, "—")                                          //nolint:errcheck,gosec
+		externalStatusColor(a.Status).Fprintf(w, "%-*s  ", statusW, externalAgentStatusLabel(a, now))                      //nolint:errcheck,gosec
+		dim.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  ", typeW, "external", blueprintW, "—", envW, "—", idW, cmp.Or(a.UID, "—")) //nolint:errcheck,gosec
+		cyan.Fprintf(w, "%s\n", a.Name)                                                                                    //nolint:errcheck,gosec
 	}
 	return nil
 }
