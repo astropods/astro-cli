@@ -577,6 +577,7 @@ func TestRegisterAgent_PermissionRaceIsActionable(t *testing.T) {
 		"spec: blueprint/v1",
 		"",
 		nil,
+		nil,
 		"private",
 		false,
 		true,
@@ -600,7 +601,7 @@ func TestRegisterAgentWithServerSendsGitMetadataWhenAvailable(t *testing.T) {
 
 	err := registerAgentWithServer(
 		context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-		"spec: blueprint/v1", "", nil, "private", false, true, "acme",
+		"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme",
 		gitmetadata.Metadata{
 			CommitSHA:        "0123456789abcdef0123456789abcdef01234567",
 			CommitMessage:    "feat: preserve git context\n\nCommit body",
@@ -642,7 +643,7 @@ func TestRegisterAgentWithServerUpgradeRequired(t *testing.T) {
 
 			err := registerAgentWithServer(
 				context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-				"spec: blueprint/v1", "", nil, "private", false, true, "acme", gitmetadata.Metadata{},
+				"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme", gitmetadata.Metadata{},
 			)
 
 			require.EqualError(t, err, tt.wantErr)
@@ -663,7 +664,7 @@ func TestRegisterAgentWithServerOmitsUnavailableGitMetadata(t *testing.T) {
 
 	err := registerAgentWithServer(
 		context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-		"spec: blueprint/v1", "", nil, "private", false, true, "acme",
+		"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme",
 		gitmetadata.Metadata{},
 	)
 
@@ -687,7 +688,7 @@ func TestRegisterAgentWithServerOmitsUnknownGitStatusButKeepsCommit(t *testing.T
 
 	err := registerAgentWithServer(
 		context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-		"spec: blueprint/v1", "", nil, "private", false, true, "acme",
+		"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme",
 		gitmetadata.Metadata{
 			CommitSHA:     "0123456789abcdef0123456789abcdef01234567",
 			CommitMessage: "feat: incomplete provenance",
@@ -714,7 +715,7 @@ func TestRegisterAgentWithServerSendsVerifiedCleanGitStatus(t *testing.T) {
 
 	err := registerAgentWithServer(
 		context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-		"spec: blueprint/v1", "", nil, "private", false, true, "acme",
+		"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme",
 		gitmetadata.Metadata{
 			CommitSHA:              "0123456789abcdef0123456789abcdef01234567",
 			CommitMessage:          "feat: clean build",
@@ -819,7 +820,7 @@ func TestRegisterAgentWithServer_RefusalIsReportedOnce(t *testing.T) {
 			refusingServer(t, tt.status, tt.body)
 
 			err := registerAgentWithServer(context.Background(), pushBaseURL(), "daily-driver", "build-id",
-				"registry.example.com/acme", "spec: blueprint/v1", "", nil, "private", false, true, "acme", gitmetadata.Metadata{})
+				"registry.example.com/acme", "spec: blueprint/v1", "", nil, nil, "private", false, true, "acme", gitmetadata.Metadata{})
 
 			assertSingleRegistrationMessage(t, err, tt.wantErr, tt.wantExit)
 		})
@@ -871,7 +872,7 @@ func TestRegisterAgentWithServer_UnauthorizedSuggestsLogin(t *testing.T) {
 			refusingServer(t, http.StatusUnauthorized, tt.body)
 
 			err := registerAgentWithServer(context.Background(), pushBaseURL(), "daily-driver", "build-id",
-				"registry.example.com/acme", "spec: blueprint/v1", "", nil, "private", false, true, "acme", gitmetadata.Metadata{})
+				"registry.example.com/acme", "spec: blueprint/v1", "", nil, nil, "private", false, true, "acme", gitmetadata.Metadata{})
 
 			require.EqualError(t, err, tt.wantErr)
 			assert.NotContains(t, err.Error(), "{", "raw JSON must never reach the user")

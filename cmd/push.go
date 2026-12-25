@@ -271,6 +271,7 @@ func runPush(ctx context.Context, w, errW io.Writer, at AccountToken, cfg PushPi
 		StripSecrets().
 		LoadReadme().
 		UploadReadmeAssets().
+		CollectFiles().
 		Register().
 		Err(); err != nil {
 		// Surface the canonical dim "Canceled." line for both esc/ctrl+c and
@@ -339,7 +340,8 @@ func getRegistryHost(registryURL string) (string, error) {
 }
 
 // registerAgent registers the agent spec with the astro-server.
-// It reads the spec from disk, transforms build→image, strips secrets, and POSTs.
+// It reads the spec from disk, transforms build→image, strips secrets, and POSTs
+// it with the blueprint files beside it.
 // Kept for backward compatibility with existing tests; new code should use the PushPipeline.
 func registerAgent(serverURL, agentName, buildID, registry, specPath, pushTag, readme, visibility string, verbose bool, skipAuth bool, account string) error {
 	specData, err := os.ReadFile(specPath) //nolint:gosec
@@ -358,7 +360,8 @@ func registerAgent(serverURL, agentName, buildID, registry, specPath, pushTag, r
 	if err != nil {
 		return fmt.Errorf("failed to marshal transformed spec: %w", err)
 	}
-	return registerAgentWithServer(context.Background(), serverURL, agentName, buildID, registry, string(transformedSpecData), readme, nil, visibility, verbose, skipAuth, account, gitmetadata.Metadata{})
+	files := collectBlueprintFiles(specPath, verbose)
+	return registerAgentWithServer(context.Background(), serverURL, agentName, buildID, registry, string(transformedSpecData), readme, nil, files, visibility, verbose, skipAuth, account, gitmetadata.Metadata{})
 }
 
 // readmeAssetsResponse is the server's reply to a readme-assets upload: each
@@ -450,8 +453,8 @@ func uploadReadmeAssets(ctx context.Context, serverURL, account, agentName, work
 	return resp.Assets, nil
 }
 
-func registerAgentWithServer(ctx context.Context, serverURL, agentName, buildID, registry, specContent, readme string, readmeAssets map[string]string, visibility string, verbose bool, skipAuth bool, account string, metadata gitmetadata.Metadata) error {
-	err := postAgentRegistration(ctx, serverURL, agentName, buildID, registry, specContent, readme, readmeAssets, visibility, verbose, skipAuth, account, metadata)
+func registerAgentWithServer(ctx context.Context, serverURL, agentName, buildID, registry, specContent, readme string, readmeAssets map[string]string, files []blueprintFile, visibility string, verbose bool, skipAuth bool, account string, metadata gitmetadata.Metadata) error {
+	err := postAgentRegistration(ctx, serverURL, agentName, buildID, registry, specContent, readme, readmeAssets, files, visibility, verbose, skipAuth, account, metadata)
 	if err == nil {
 		return nil
 	}
@@ -466,7 +469,7 @@ func registerAgentWithServer(ctx context.Context, serverURL, agentName, buildID,
 	return errRegistrationFailed(err)
 }
 
-func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, registry, specContent, readme string, readmeAssets map[string]string, visibility string, verbose bool, skipAuth bool, account string, metadata gitmetadata.Metadata) error {
+func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, registry, specContent, readme string, readmeAssets map[string]string, files []blueprintFile, visibility string, verbose bool, skipAuth bool, account string, metadata gitmetadata.Metadata) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -487,6 +490,11 @@ func postAgentRegistration(ctx context.Context, serverURL, agentName, buildID, r
 	}
 	if len(readmeAssets) > 0 {
 		payload["readme_assets"] = readmeAssets
+	}
+	// A server stores files only when the field is present, and keeps the
+	// build's files when it is absent, so send an empty list as no field.
+	if len(files) > 0 {
+		payload["files"] = files
 	}
 	if metadata.CommitSHA != "" {
 		payload["commit_sha"] = metadata.CommitSHA

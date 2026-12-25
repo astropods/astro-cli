@@ -177,6 +177,15 @@ does not prevent a push. `--no-build` skips Git inspection and attaches no
 commit information or dirty state because the current checkout cannot establish
 the provenance of an image built earlier.
 
+**Blueprint files:** The push sends the blueprint's text files with the build,
+so the agent's **Source** page can show them: `astropods.yml`, `AGENT.md`,
+`EVALUATION.yaml`, `astropods.deploy.yml`, and every other `.md` file under the
+directory that holds the spec. It skips hidden files and directories,
+dependency and build directories such as `node_modules` and `dist`, paths that
+the root `.gitignore` ignores, and files over 256 KiB. A push sends at most 500
+files and 2 MiB. If `astropods.yml` sets a default on a secret input, the file
+is sent without that default.
+
 After pushing, **navigate to the Astropods platform** to see your agent and deploy it. As an agent builder/operator, you’ll see it in your **operator sandbox**. When you deploy an agent there, it receives a **dedicated hostname** that you can use to connect Slack or call as an API.
 
 **Build on every push:** if the project is on GitHub, `ast blueprint connect` connects the repository to the blueprint. After that, every push to the branch builds a new version on the server. Run it in the directory that holds `astropods.yml`, once the branch is on GitHub.
