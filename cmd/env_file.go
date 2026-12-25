@@ -36,13 +36,18 @@ func upsertEnvFile(path, comment string, names []string, values map[string]strin
 	replaced := map[string]bool{}
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		k, _, ok := strings.Cut(strings.TrimPrefix(trimmed, "export "), "=")
+		rest, exported := strings.CutPrefix(trimmed, "export ")
+		k, _, ok := strings.Cut(rest, "=")
 		if !ok || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 		k = strings.TrimSpace(k)
 		if _, want := values[k]; want {
 			lines[i] = envFileLine(k, values[k])
+			if exported {
+				// Keep the export, so a shell that sources the file still exports it.
+				lines[i] = "export " + lines[i]
+			}
 			replaced[k] = true
 			fmt.Fprintf(warn, "warning: overwrote existing %s in %s\n", k, path) //nolint:errcheck,gosec
 		}

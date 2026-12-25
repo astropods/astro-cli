@@ -120,6 +120,10 @@ func TestAgentKeysCreateWritesTheEnvFile(t *testing.T) {
 			want: "OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Bearer astotel_secret\"\nOTHER=1\n\n" +
 				"# Astropods ingest key prod for bot\nOTEL_EXPORTER_OTLP_ENDPOINT=\"https://otel.example\"\n",
 			wantWarn: "OTEL_EXPORTER_OTLP_HEADERS"},
+		{name: "keeps export on a replaced line", existing: "export OTEL_EXPORTER_OTLP_HEADERS=old\n", mode: 0o600,
+			want: "export OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Bearer astotel_secret\"\n\n" +
+				"# Astropods ingest key prod for bot\nOTEL_EXPORTER_OTLP_ENDPOINT=\"https://otel.example\"\n",
+			wantWarn: "OTEL_EXPORTER_OTLP_HEADERS"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
