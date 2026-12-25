@@ -2491,8 +2491,31 @@ func msgAgentNoKeys(agent string) string {
 	return fmt.Sprintf("No ingest keys for %s. Mint one with `%s agent keys create %s <key-name>`.", agent, buildinfo.BinaryName, agent)
 }
 
-func msgAgentKeyCreated(name, id string) string {
-	return fmt.Sprintf("Created key %s (%s). It is shown once. Set these where the agent runs:", name, id)
+func msgAgentKeyCreated(name, id, prefix string) string {
+	return fmt.Sprintf("Created key %s (%s), prefix %s. Its settings:", name, id, prefix)
+}
+
+func msgAgentKeyEnvFileWritten(path string) string {
+	return fmt.Sprintf("Wrote them to %s (mode 600). Set them where the agent runs.", path)
+}
+
+func errAgentKeyNeedsOutput(agent string) error {
+	return fmt.Errorf("the key is in its settings, and the server returns them only once, so say where they go: "+
+		"run `%s agent keys create %s <key-name> --env-file <path>`, or add --json for a script", buildinfo.BinaryName, agent)
+}
+
+// revokeKeyHint is the command that revokes a key the CLI made but could not save.
+func revokeKeyHint(agent, id string) string {
+	return fmt.Sprintf("`%s agent keys revoke %s %s`", buildinfo.BinaryName, agent, id)
+}
+
+func errAgentKeyEnvFile(path, id, agent string, err error) error {
+	return fmt.Errorf("could not write %s: %w. The key was created but not saved: revoke it with %s", path, err, revokeKeyHint(agent, id))
+}
+
+func errAgentKeyNoSettings(name, id, agent string) error {
+	return fmt.Errorf("created key %s (%s), but the server sent no OTEL_* settings because it has no ingest endpoint. "+
+		"Revoke the key with %s", name, id, revokeKeyHint(agent, id))
 }
 
 func msgAgentKeyRevoked(keyID string) string {

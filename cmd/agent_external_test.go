@@ -3,8 +3,14 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/joho/godotenv"
+	"github.com/spf13/cobra"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,22 +51,139 @@ func TestAgentCreate(t *testing.T) {
 	}
 }
 
-func TestAgentKeysCreatePrintsTheSettingsOnce(t *testing.T) {
-	gotPath, gotBody := serveExternalAgent(t, http.StatusCreated, map[string]any{
-		"id": "k1", "name": "prod", "token": "astotel_secret",
-		"otel_env": map[string]string{"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=astotel_secret", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.example"},
+// createKeyBody is a server answer to POST …/ingest-keys.
+var createKeyBody = map[string]any{
+	"id": "k1", "name": "prod", "token": "astotel_secret", "token_prefix": "astotel_se",
+	"otel_env": map[string]string{"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer astotel_secret", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.example"},
+}
+
+// runKeysCreate runs `agent keys create bot prod` with the flags, and returns
+// stdout and stderr.
+func runKeysCreate(t *testing.T, flags map[string]string) (string, string, error) {
+	t.Helper()
+	cmd := agentKeysCreateCmd
+	for _, name := range []string{"json", "env-file"} {
+		f := cmd.Flags().Lookup(name)
+		require.NoError(t, f.Value.Set(f.DefValue))
+		f.Changed = false
+	}
+	for k, v := range flags {
+		require.NoError(t, cmd.Flags().Set(k, v))
+	}
+	t.Cleanup(func() {
+		for _, name := range []string{"json", "env-file"} {
+			f := cmd.Flags().Lookup(name)
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		}
 	})
-	buf := &bytes.Buffer{}
-	agentKeysCreateCmd.SetOut(buf)
-	agentKeysCreateCmd.SetContext(context.Background())
+	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+	cmd.SetOut(out)
+	cmd.SetErr(errOut)
+	cmd.SetContext(context.Background())
+	err := runAgentKeysCreate(cmd, []string{"bot", "prod"})
+	return out.String(), errOut.String(), err
+}
 
-	require.NoError(t, runAgentKeysCreate(agentKeysCreateCmd, []string{"bot", "prod"}))
+const createKeySettings = "  OTEL_EXPORTER_OTLP_ENDPOINT\n  OTEL_EXPORTER_OTLP_HEADERS\n"
 
-	assert.Equal(t, "POST /api/v1/agents/testaccount/bot/ingest-keys", *gotPath)
-	assert.Equal(t, map[string]any{"name": "prod"}, *gotBody)
-	assert.Equal(t, msgAgentKeyCreated("prod", "k1")+"\n"+
-		"OTEL_EXPORTER_OTLP_ENDPOINT=https://otel.example\n"+
-		"OTEL_EXPORTER_OTLP_HEADERS=Authorization=astotel_secret\n", buf.String())
+func TestAgentKeysCreateNeedsAnOutputBeforeItMintsAKey(t *testing.T) {
+	gotPath, _ := serveExternalAgent(t, http.StatusCreated, createKeyBody)
+
+	out, _, err := runKeysCreate(t, nil)
+
+	require.EqualError(t, err, errAgentKeyNeedsOutput("bot").Error())
+	assert.Empty(t, *gotPath, "no key is minted when it has nowhere to go")
+	assert.Empty(t, out)
+}
+
+func TestAgentKeysCreateWritesTheEnvFile(t *testing.T) {
+	cases := []struct {
+		name     string
+		existing string
+		mode     os.FileMode
+		want     string
+		wantWarn string
+	}{
+		{name: "a new file",
+			want: "# Astropods ingest key prod for bot\n" +
+				"OTEL_EXPORTER_OTLP_ENDPOINT=\"https://otel.example\"\n" +
+				"OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Bearer astotel_secret\"\n"},
+		{name: "adds to a file and narrows its mode", existing: "# mine\nOTHER=1\n", mode: 0o644,
+			want: "# mine\nOTHER=1\n\n# Astropods ingest key prod for bot\n" +
+				"OTEL_EXPORTER_OTLP_ENDPOINT=\"https://otel.example\"\n" +
+				"OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Bearer astotel_secret\"\n"},
+		{name: "replaces an older key in place", existing: "OTEL_EXPORTER_OTLP_HEADERS=old\nOTHER=1\n", mode: 0o600,
+			want: "OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Bearer astotel_secret\"\nOTHER=1\n\n" +
+				"# Astropods ingest key prod for bot\nOTEL_EXPORTER_OTLP_ENDPOINT=\"https://otel.example\"\n",
+			wantWarn: "OTEL_EXPORTER_OTLP_HEADERS"},
+		{name: "keeps export on a replaced line", existing: "export OTEL_EXPORTER_OTLP_HEADERS=old\n", mode: 0o600,
+			want: "export OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Bearer astotel_secret\"\n\n" +
+				"# Astropods ingest key prod for bot\nOTEL_EXPORTER_OTLP_ENDPOINT=\"https://otel.example\"\n",
+			wantWarn: "OTEL_EXPORTER_OTLP_HEADERS"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), ".env")
+			if tc.existing != "" {
+				require.NoError(t, os.WriteFile(path, []byte(tc.existing), tc.mode))
+			}
+
+			gotPath, gotBody := serveExternalAgent(t, http.StatusCreated, createKeyBody)
+			out, errOut, err := runKeysCreate(t, map[string]string{"env-file": path})
+
+			require.NoError(t, err)
+			assert.Equal(t, "POST /api/v1/agents/testaccount/bot/ingest-keys", *gotPath)
+			assert.Equal(t, map[string]any{"name": "prod"}, *gotBody)
+			assert.Equal(t, msgAgentKeyCreated("prod", "k1", "astotel_se")+"\n"+createKeySettings+
+				msgAgentKeyEnvFileWritten(path)+"\n", out)
+			assert.NotContains(t, out, "astotel_secret")
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			if tc.wantWarn != "" {
+				assert.Contains(t, errOut, tc.wantWarn)
+			}
+			parsed, err := godotenv.Read(path)
+			require.NoError(t, err)
+			assert.Equal(t, "Authorization=Bearer astotel_secret", parsed["OTEL_EXPORTER_OTLP_HEADERS"])
+		})
+	}
+}
+
+func TestAgentKeysCreateEnvFileUnwritable(t *testing.T) {
+	serveExternalAgent(t, http.StatusCreated, createKeyBody)
+	path := filepath.Join(t.TempDir(), "missing-dir", ".env")
+
+	out, _, err := runKeysCreate(t, map[string]string{"env-file": path})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "agent keys revoke bot k1")
+	assert.NotContains(t, err.Error()+out, "astotel_secret")
+}
+
+func TestAgentKeysCreateJSONKeepsTheKey(t *testing.T) {
+	serveExternalAgent(t, http.StatusCreated, createKeyBody)
+
+	out, _, err := runKeysCreate(t, map[string]string{"json": "true"})
+
+	require.NoError(t, err)
+	var got createAgentIngestKeyResponse
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Equal(t, "astotel_secret", got.Token)
+	assert.Equal(t, "Authorization=Bearer astotel_secret", got.OtelEnv["OTEL_EXPORTER_OTLP_HEADERS"])
+}
+
+func TestAgentKeysCreateFlagsExclusive(t *testing.T) {
+	cmd := &cobra.Command{Use: "create", RunE: func(*cobra.Command, []string) error { return nil }}
+	cmd.Flags().AddFlagSet(agentKeysCreateCmd.Flags())
+	cmd.SetArgs([]string{"--json", "--env-file", ".env"})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	require.Error(t, cmd.Execute())
 }
 
 func TestAgentKeysList(t *testing.T) {
@@ -113,15 +236,14 @@ func TestAgentKeysRevoke(t *testing.T) {
 	require.EqualError(t, runAgentKeysRevoke(agentKeysRevokeCmd, []string{"bot", "k1"}), errAgentKeyNotFound("k1", "bot").Error())
 }
 
-func TestAgentKeysCreateWithoutOtelEnvPrintsTheKey(t *testing.T) {
+func TestAgentKeysCreateWithoutOtelEnvPrintsNoKey(t *testing.T) {
 	serveExternalAgent(t, http.StatusCreated, map[string]any{"id": "k1", "name": "prod", "token": "astotel_secret"})
-	buf := &bytes.Buffer{}
-	agentKeysCreateCmd.SetOut(buf)
-	agentKeysCreateCmd.SetContext(context.Background())
+	path := filepath.Join(t.TempDir(), ".env")
 
-	require.NoError(t, runAgentKeysCreate(agentKeysCreateCmd, []string{"bot", "prod"}))
+	out, _, err := runKeysCreate(t, map[string]string{"env-file": path})
 
-	assert.Equal(t, msgAgentKeyCreated("prod", "k1")+"\nKey: astotel_secret\n", buf.String())
+	require.EqualError(t, err, errAgentKeyNoSettings("prod", "k1", "bot").Error())
+	assert.NotContains(t, out, "astotel_secret")
 }
 
 func TestAgentNameArgsRejectNamesThatChangeTheRoute(t *testing.T) {
@@ -142,7 +264,6 @@ func TestAgentKeysRevokeEscapesTheKeyID(t *testing.T) {
 
 func TestAgentKeysCreateUnknownAgent(t *testing.T) {
 	serveExternalAgent(t, http.StatusNotFound, map[string]any{"error": "not found"})
-	agentKeysCreateCmd.SetOut(&bytes.Buffer{})
-	agentKeysCreateCmd.SetContext(context.Background())
-	require.EqualError(t, runAgentKeysCreate(agentKeysCreateCmd, []string{"bot", "prod"}), errExternalAgentNotFound("bot", "testaccount").Error())
+	_, _, err := runKeysCreate(t, map[string]string{"env-file": filepath.Join(t.TempDir(), ".env")})
+	require.EqualError(t, err, errExternalAgentNotFound("bot", "testaccount").Error())
 }

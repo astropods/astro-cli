@@ -56,8 +56,10 @@ var agentKeysListCmd = &cobra.Command{
 
 var agentKeysCreateCmd = &cobra.Command{
 	Use:   "create <agent> <key-name>",
-	Short: "Mint an ingest key and print the OTEL_* settings that use it",
-	Long: "Mints an ingest key. The key and the settings are shown once, so save them. " +
+	Short: "Mint an ingest key and save the OTEL_* settings that use it",
+	Long: "Mints an ingest key. The key is in its OTEL_* settings, and the server returns them once, so pass one of: " +
+		"--env-file <path> writes them to a file with mode 600 and prints only the key's prefix and the setting names; " +
+		"--json prints them, with the key, for a script. " +
 		"An agent that sends OTLP traces with these settings gets its traces tagged with the agent.",
 	Args: agentNameArgs(2),
 	RunE: runAgentKeysCreate,
@@ -78,7 +80,9 @@ func init() {
 	agentKeysCmd.AddCommand(agentKeysRevokeCmd)
 	agentCreateCmd.Flags().Bool("json", false, "Print raw JSON output")
 	agentKeysListCmd.Flags().Bool("json", false, "Print raw JSON output")
-	agentKeysCreateCmd.Flags().Bool("json", false, "Print raw JSON output")
+	agentKeysCreateCmd.Flags().Bool("json", false, "Print raw JSON output, with the key")
+	agentKeysCreateCmd.Flags().String("env-file", "", "Write the settings to this .env file with mode 600, adding to it when it exists")
+	agentKeysCreateCmd.MarkFlagsMutuallyExclusive("json", "env-file")
 }
 
 type createExternalAgentResponse struct {
@@ -161,6 +165,12 @@ type createAgentIngestKeyResponse struct {
 }
 
 func runAgentKeysCreate(cmd *cobra.Command, args []string) error {
+	jsonOut, _ := cmd.Flags().GetBool("json")
+	envFile, _ := cmd.Flags().GetString("env-file")
+	if !jsonOut && envFile == "" {
+		// Check before the POST: a key made with nowhere to save it can only be revoked.
+		return errAgentKeyNeedsOutput(args[0])
+	}
 	at, verbose, err := cmdAuth(cmd)
 	if err != nil {
 		return err
@@ -175,22 +185,26 @@ func runAgentKeysCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	w := cmd.OutOrStdout()
-	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
+	if jsonOut {
 		return writeJSON(w, resp)
 	}
-	fmt.Fprintln(w, msgAgentKeyCreated(resp.Name, resp.ID)) //nolint:errcheck,gosec
 	if len(resp.OtelEnv) == 0 {
-		fmt.Fprintf(w, "Key: %s\n", resp.Token) //nolint:errcheck,gosec
-		return nil
+		// Without an ingest endpoint the server sends no settings to save.
+		return errAgentKeyNoSettings(resp.Name, resp.ID, args[0])
 	}
-	keys := make([]string, 0, len(resp.OtelEnv))
+	names := make([]string, 0, len(resp.OtelEnv))
 	for k := range resp.OtelEnv {
-		keys = append(keys, k)
+		names = append(names, k)
 	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		fmt.Fprintf(w, "%s=%s\n", k, resp.OtelEnv[k]) //nolint:errcheck,gosec
+	sort.Strings(names)
+	if err := upsertEnvFile(envFile, "Astropods ingest key "+resp.Name+" for "+args[0], names, resp.OtelEnv, cmd.ErrOrStderr()); err != nil {
+		return errAgentKeyEnvFile(envFile, resp.ID, args[0], err)
 	}
+	fmt.Fprintln(w, msgAgentKeyCreated(resp.Name, resp.ID, resp.TokenPrefix)) //nolint:errcheck,gosec
+	for _, k := range names {
+		fmt.Fprintf(w, "  %s\n", k) //nolint:errcheck,gosec
+	}
+	fmt.Fprintln(w, msgAgentKeyEnvFileWritten(envFile)) //nolint:errcheck,gosec
 	return nil
 }
 
