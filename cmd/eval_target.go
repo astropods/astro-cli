@@ -49,11 +49,12 @@ func (t evalTarget) summaryURL(account string) string {
 }
 
 // statusCommand is the eval status command that finds this target's results.
+// eval status requires a target, so the command names the deployment or the agent.
 func (t evalTarget) statusCommand() string {
 	if t.external() {
 		return "eval status --agent " + t.Name
 	}
-	return "eval status"
+	return "eval status --id " + t.DeploymentID
 }
 
 // checkCommand is the command that shows a trace's evaluation after a run.
