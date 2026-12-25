@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,36 +44,29 @@ func TestCollectBlueprintFiles(t *testing.T) {
 		want  []string
 	}{
 		{
-			name: "blueprint files first, then markdown in path order",
+			name: "only the files Astropods reads, in a fixed order",
 			files: map[string]string{
-				"astropods.yml":        specYAML,
-				"agent.md":             "# Agent",
-				"EVALUATION.yaml":      "schema: evaluation/v1\n",
-				"astropods.deploy.yml": "schema: deploy/v1\n",
-				"README.md":            "# Readme",
-				"docs/guide.md":        "# Guide",
-				"src/main.py":          "print('hi')",
-				"package.json":         "{}",
+				"astropods.yml":         specYAML,
+				"agent.md":              "# Agent",
+				"EVALUATION.yaml":       "schema: evaluation/v1\nevaluators:\n  - key: quality\n    prompt_file: evaluation/quality.md\n  - key: tone\n    prompt: Be kind.\n",
+				"evaluation/quality.md": "Rate the answer.",
+				"astropods.deploy.yml":  "schema: deploy/v1\n",
+				"README.md":             "# Readme",
+				"CLAUDE.md":             "# Claude",
+				"docs/guide.md":         "# Guide",
+				"src/main.py":           "print('hi')",
 			},
-			want: []string{"astropods.yml", "agent.md", "EVALUATION.yaml", "astropods.deploy.yml", "README.md", "docs/guide.md"},
+			want: []string{"astropods.yml", "agent.md", "EVALUATION.yaml", "astropods.deploy.yml", "evaluation/quality.md"},
 		},
 		{
-			name: "skips hidden, dependency and gitignored paths",
+			name: "a prompt_file outside the blueprint or gitignored is not sent",
 			files: map[string]string{
-				"astropods.yml":              specYAML,
-				".gitignore":                 "# build output\nout/\nnotes.md\n/private\n!keep/notes.md\n",
-				".env":                       "KEY=value",
-				".github/PULL_REQUEST.md":    "# PR",
-				"node_modules/pkg/README.md": "# pkg",
-				"venv/lib/README.md":         "# lib",
-				"out/report.md":              "# report",
-				"notes.md":                   "# notes",
-				"docs/notes.md":              "# nested notes",
-				"keep/notes.md":              "# kept notes",
-				"private/plan.md":            "# plan",
-				"docs/private/plan.md":       "# nested plan",
+				"astropods.yml":   specYAML,
+				".gitignore":      "private.md\n",
+				"EVALUATION.yaml": "evaluators:\n  - prompt_file: ../outside.md\n  - prompt_file: private.md\n  - prompt_file: missing.md\n",
+				"private.md":      "# private",
 			},
-			want: []string{"astropods.yml", "docs/private/plan.md", "keep/notes.md"},
+			want: []string{"astropods.yml", "EVALUATION.yaml"},
 		},
 		{
 			name: "the root .gitignore applies to the root blueprint files",
@@ -90,13 +82,14 @@ func TestCollectBlueprintFiles(t *testing.T) {
 		{
 			name: "skips binary and oversized files",
 			files: map[string]string{
-				"astropods.yml": specYAML,
-				"binary.md":     "a\x00b",
-				"latin1.md":     "caf\xe9",
-				"big.md":        strings.Repeat("a", maxBlueprintFileSize+1),
-				"ok.md":         "# ok",
+				"astropods.yml":   specYAML,
+				"EVALUATION.yaml": "evaluators:\n  - prompt_file: binary.md\n  - prompt_file: latin1.md\n  - prompt_file: big.md\n  - prompt_file: ok.md\n",
+				"binary.md":       "a\x00b",
+				"latin1.md":       "caf\xe9",
+				"big.md":          strings.Repeat("a", maxBlueprintFileSize+1),
+				"ok.md":           "# ok",
 			},
-			want: []string{"astropods.yml", "ok.md"},
+			want: []string{"astropods.yml", "EVALUATION.yaml", "ok.md"},
 		},
 	}
 	for _, tt := range tests {
@@ -111,39 +104,28 @@ func TestCollectBlueprintFiles(t *testing.T) {
 	}
 }
 
-func TestCollectBlueprintFilesStopsAtTheLimits(t *testing.T) {
-	t.Run("total size keeps the root blueprint files", func(t *testing.T) {
-		tree := map[string]string{"astropods.yml": "name: my-agent\n"}
-		chunk := strings.Repeat("a", maxBlueprintFileSize)
-		for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
-			tree["docs/"+name+".md"] = chunk
-		}
-		root := writeBlueprintTree(t, tree)
+func TestCollectBlueprintFilesStopsAtTheTotalSize(t *testing.T) {
+	tree := map[string]string{"astropods.yml": "name: my-agent\n"}
+	chunk := strings.Repeat("a", maxBlueprintFileSize)
+	var evaluators strings.Builder
+	evaluators.WriteString("evaluators:\n")
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
+		tree["evaluation/"+name+".md"] = chunk
+		evaluators.WriteString("  - prompt_file: evaluation/" + name + ".md\n")
+	}
+	tree["EVALUATION.yaml"] = evaluators.String()
+	root := writeBlueprintTree(t, tree)
 
-		files := collectBlueprintFiles(filepath.Join(root, "astropods.yml"), false)
+	files := collectBlueprintFiles(filepath.Join(root, "astropods.yml"), false)
 
-		require.NotEmpty(t, files)
-		assert.Equal(t, "astropods.yml", files[0].Path)
-		total := 0
-		for _, f := range files {
-			total += len(f.Content)
-		}
-		assert.LessOrEqual(t, total, maxBlueprintTotalSize)
-		assert.Len(t, files, 8, "the spec and seven 256 KiB files fit in 2 MiB")
-	})
-
-	t.Run("file count", func(t *testing.T) {
-		tree := map[string]string{"astropods.yml": "name: my-agent\n"}
-		for i := range maxBlueprintFiles + 5 {
-			tree[fmt.Sprintf("docs/f%03d.md", i)] = "#"
-		}
-		root := writeBlueprintTree(t, tree)
-
-		files := collectBlueprintFiles(filepath.Join(root, "astropods.yml"), false)
-
-		assert.Len(t, files, maxBlueprintFiles)
-		assert.Equal(t, "astropods.yml", files[0].Path)
-	})
+	require.GreaterOrEqual(t, len(files), 2)
+	assert.Equal(t, []string{"astropods.yml", "EVALUATION.yaml"}, blueprintFilePaths(files[:2]))
+	total := 0
+	for _, f := range files {
+		total += len(f.Content)
+	}
+	assert.LessOrEqual(t, total, maxBlueprintTotalSize)
+	assert.Len(t, files, 9, "the spec, the evaluation document and seven 256 KiB prompt files fit in 2 MiB")
 }
 
 func TestCollectBlueprintFilesStripsSecretDefaultsFromTheSpec(t *testing.T) {

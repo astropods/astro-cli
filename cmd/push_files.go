@@ -3,12 +3,10 @@ package cmd
 import (
 	"bufio"
 	"bytes"
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -20,24 +18,11 @@ import (
 )
 
 // The limits mirror astro-server's internal/blueprintfiles, which stores
-// a file's content only below them and rejects a push with more files.
+// a file's content only below them.
 const (
 	maxBlueprintFileSize  = 256 << 10
 	maxBlueprintTotalSize = 2 << 20
-	maxBlueprintFiles     = 500
 )
-
-// blueprintSkipDirs are never walked: dependencies, caches and build output.
-// Hidden directories, such as .git, are skipped too.
-var blueprintSkipDirs = map[string]bool{
-	"node_modules": true,
-	"__pycache__":  true,
-	"vendor":       true,
-	"venv":         true,
-	"dist":         true,
-	"build":        true,
-	"target":       true,
-}
 
 // blueprintFile is one entry of the register request's files field, relative
 // to the blueprint root (the directory that holds the spec).
@@ -46,13 +31,11 @@ type blueprintFile struct {
 	Content string `json:"content"`
 }
 
-// collectBlueprintFiles reads the blueprint files the source page shows: the
-// spec, AGENT.md, EVALUATION.yaml, the deploy file and every other markdown
-// file under the spec's directory. It skips hidden files and directories,
-// blueprintSkipDirs, paths the root .gitignore ignores (the root blueprint
-// files included), binary or non-UTF-8 files and files over
-// maxBlueprintFileSize, and stops at the total and count limits. The root
-// blueprint files come first, so the limits never drop them.
+// collectBlueprintFiles reads the files Astropods reads, which the Source page
+// shows: the spec, AGENT.md, EVALUATION.yaml, the deploy file and each
+// prompt_file the evaluation document names. It skips paths the root
+// .gitignore ignores, binary or non-UTF-8 files and files over
+// maxBlueprintFileSize, and stops at the total limit.
 //
 // The spec is sent as written unless it sets a default on a secret input:
 // then it is sent without those defaults, as spec_content is. The deploy file
@@ -85,42 +68,19 @@ func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 		paths = append(paths, name)
 	}
 
-	// The walk stops once it has enough candidates to fill the push, so a
-	// spec at a monorepo root does not walk the whole tree.
-	var markdown []string
-	walkTruncated := false
-	_ = filepath.WalkDir(root, func(full string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil //nolint:nilerr // unreadable entries are skipped, not fatal
+	// Each prompt_file the evaluation document names is an Astropods file too.
+	// Other files in the directory are not sent: the Source page shows only
+	// the files Astropods reads.
+	for _, rel := range evaluationPromptFiles(root) {
+		if seen[rel] {
+			continue
 		}
-		rel, relErr := filepath.Rel(root, full)
-		if relErr != nil || rel == "." {
-			return nil //nolint:nilerr
+		seen[rel] = true
+		if ignored(ignore, rel) {
+			logSkippedBlueprintFile(verbose, rel, "the root .gitignore ignores it")
+			continue
 		}
-		name := d.Name()
-		if d.IsDir() {
-			if strings.HasPrefix(name, ".") || blueprintSkipDirs[name] || ignored(ignore, rel) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasPrefix(name, ".") || !strings.EqualFold(filepath.Ext(name), ".md") || ignored(ignore, rel) {
-			return nil
-		}
-		if !seen[rel] {
-			if len(paths)+len(markdown) >= maxBlueprintFiles {
-				walkTruncated = true
-				return filepath.SkipAll
-			}
-			markdown = append(markdown, rel)
-		}
-		return nil
-	})
-	sort.Strings(markdown)
-	paths = append(paths, markdown...)
-
-	if walkTruncated && verbose {
-		log.Printf("   skipping markdown files past the first %d: a push carries at most %d files", maxBlueprintFiles, maxBlueprintFiles)
+		paths = append(paths, rel)
 	}
 
 	var files []blueprintFile
@@ -313,4 +273,39 @@ func logSkippedBlueprintFile(verbose bool, rel, reason string) {
 	if verbose {
 		log.Printf("   skipping blueprint file %s: %s", filepath.ToSlash(rel), reason)
 	}
+}
+
+// evaluationPromptFiles returns the prompt_file paths the blueprint's
+// evaluation document names, relative to root. A path that leaves root is
+// left out. A missing or unparsable document gives none: eval push reports
+// those errors, and a push still sends the other files.
+func evaluationPromptFiles(root string) []string {
+	path, err := resolveEvaluationPath(root)
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // path is the evaluation document beside the spec
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Evaluators []struct {
+			PromptFile string `yaml:"prompt_file"`
+		} `yaml:"evaluators"`
+	}
+	if yaml.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range doc.Evaluators {
+		if e.PromptFile == "" {
+			continue
+		}
+		rel := filepath.Clean(filepath.FromSlash(e.PromptFile))
+		if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		out = append(out, rel)
+	}
+	return out
 }

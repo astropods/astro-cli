@@ -177,13 +177,12 @@ does not prevent a push. `--no-build` skips Git inspection and attaches no
 commit information or dirty state because the current checkout cannot establish
 the provenance of an image built earlier.
 
-**Blueprint files:** The push sends the blueprint's text files with the build,
-so the agent's **Source** page can show them: `astropods.yml`, `AGENT.md`,
-`EVALUATION.yaml`, `astropods.deploy.yml`, and every other `.md` file under the
-directory that holds the spec. It skips hidden files and directories,
-dependency and build directories such as `node_modules` and `dist`, paths that
-the root `.gitignore` ignores (the four blueprint files included), and files
-over 256 KiB. A push sends at most 500 files and 2 MiB. If `astropods.yml` sets
+**Blueprint files:** The push sends the files that Astropods reads with the
+build, so the agent's **Source** page can show them: `astropods.yml`,
+`AGENT.md`, `EVALUATION.yaml`, `astropods.deploy.yml`, and each `prompt_file`
+that `EVALUATION.yaml` names. It sends no other file. It skips paths that the
+root `.gitignore` ignores, a `prompt_file` outside the spec's directory, and
+files over 256 KiB. A push sends at most 2 MiB. If `astropods.yml` sets
 a default on a secret input, the file is sent without that default. In
 `astropods.deploy.yml`, each literal variable value is sent empty; `ref` and
 `file` entries are sent as written.
