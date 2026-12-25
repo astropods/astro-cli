@@ -43,16 +43,21 @@ Build, push, and develop AI agents.`,
 // subcommand only at the root: a group with no Args takes it as an argument and
 // prints its help with exit code 0. A command the docs list that is newer than
 // this CLI then looks like a missing feature.
+//
+// A --non-interactive run (CI, a script, a command ast mcp runs) reads the
+// version cache only and makes no request, as notifyIfUpdateAvailable does.
+// The version-check debug lines stay out of the error output.
 func subcommandArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
-	verbose, _ := cmd.Root().PersistentFlags().GetBool("verbose")
-	return errUnknownCommand(cmd.CommandPath(), args[0], commandSuggestions(cmd, args[0]), newerRelease(verbose))
+	offline, _ := cmd.Root().PersistentFlags().GetBool(nonInteractiveFlag)
+	return errUnknownCommand(cmd.CommandPath(), args[0], commandSuggestions(cmd, args[0]), newerRelease(false, !offline))
 }
 
 // commandSuggestions returns the subcommands of cmd whose names are near name,
-// sorted, with the defaults Cobra uses for its own unknown-command error.
+// sorted. SuggestionsFor has no default distance: Cobra sets the field to 2 in
+// its unexported findSuggestions, so this sets it the same way.
 func commandSuggestions(cmd *cobra.Command, name string) []string {
 	if cmd.DisableSuggestions {
 		return nil
@@ -65,8 +70,7 @@ func commandSuggestions(cmd *cobra.Command, name string) []string {
 	return suggestions
 }
 
-// runGroupHelp is the RunE of every command group: with no subcommand it shows
-// the group's help.
+// runGroupHelp is the RunE of every command group.
 func runGroupHelp(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 
 func Execute() {

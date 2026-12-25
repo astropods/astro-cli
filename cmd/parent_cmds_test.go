@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -30,6 +31,8 @@ func executeRoot(t *testing.T, args ...string) error {
 }
 
 func TestParentCmdsRejectUnknownSubcommands(t *testing.T) {
+	setupVersionCheckTest(t, nil)
+	buildinfo.BuildType = buildinfo.BuildTypeDev // no upgrade hint, no request
 	bin := buildinfo.BinaryName
 	cases := []struct {
 		args  []string
@@ -60,6 +63,8 @@ func TestParentCmdsRejectUnknownSubcommands(t *testing.T) {
 }
 
 func TestParentCmdsShowHelpWithNoSubcommand(t *testing.T) {
+	setupVersionCheckTest(t, nil)
+	buildinfo.BuildType = buildinfo.BuildTypeDev
 	for _, args := range [][]string{{"agent"}, {"agent", "keys"}, {"eval"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			require.NoError(t, executeRoot(t, args...))
@@ -128,6 +133,31 @@ func TestUnknownCommandSkipsUpgradeWhenOffline(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, errUnknownCommand(buildinfo.BinaryName+" agent", "frobnicate", nil, "").Error(), err.Error())
+}
+
+// A --non-interactive run (CI, ast mcp) must not wait on the network: it uses
+// the cache, at any age, and makes no request.
+func TestUnknownCommandNonInteractiveMakesNoRequest(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_, _ = w.Write([]byte("9.9.9"))
+	}))
+	defer srv.Close()
+	setupVersionCheckTest(t, srv)
+	buildinfo.Version = "0.41.0"
+	require.NoError(t, rootCmd.PersistentFlags().Set(nonInteractiveFlag, "true"))
+	t.Cleanup(func() { _ = rootCmd.PersistentFlags().Set(nonInteractiveFlag, "false") })
+
+	err := executeRoot(t, "agent", "frobnicate")
+	require.Error(t, err)
+	assert.Equal(t, errUnknownCommand(buildinfo.BinaryName+" agent", "frobnicate", nil, "").Error(), err.Error())
+
+	saveVersionCache(&versionCache{LastChecked: time.Now().Add(-48 * time.Hour), LatestVersion: "9.9.9"})
+	err = executeRoot(t, "agent", "frobnicate")
+	require.Error(t, err)
+	assert.Equal(t, errUnknownCommand(buildinfo.BinaryName+" agent", "frobnicate", nil, "9.9.9").Error(), err.Error())
+	assert.Zero(t, requests)
 }
 
 func TestErrUnknownCommand(t *testing.T) {

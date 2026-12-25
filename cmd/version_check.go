@@ -112,12 +112,22 @@ func isNewerVersion(latest, current string) bool {
 	return lv.GreaterThan(cv)
 }
 
+// versionDim prints the verbose version-check lines.
+var versionDim = color.New(color.Faint)
+
 // latestVersion returns the newest released CLI version, read from a cache that
-// is refreshed at most once per versionCheckInterval. It returns "" when no
-// version is known.
-func latestVersion(verbose bool) string {
-	dim := color.New(color.Faint)
+// is refreshed at most once per versionCheckInterval. With fetch false it never
+// makes a request and uses the cache at any age. It returns "" when no version
+// is known.
+func latestVersion(verbose, fetch bool) string {
+	dim := versionDim
 	cache := loadVersionCache()
+	if !fetch {
+		if cache == nil {
+			return ""
+		}
+		return cache.LatestVersion
+	}
 	if cache != nil && time.Since(cache.LastChecked) <= versionCheckInterval {
 		if verbose {
 			dim.Fprintf(os.Stderr, "  version check: using cache (checked %s ago)\n", time.Since(cache.LastChecked).Truncate(time.Second)) //nolint:errcheck,gosec
@@ -145,15 +155,16 @@ func latestVersion(verbose bool) string {
 }
 
 // newerRelease returns the newest released version when it is newer than this
-// CLI, else "". Dev builds have no release, so it is always "" for them.
-func newerRelease(verbose bool) string {
+// CLI, else "". Dev builds have no release, so it is always "" for them. fetch
+// is passed to latestVersion.
+func newerRelease(verbose, fetch bool) string {
 	if buildinfo.BuildType == buildinfo.BuildTypeDev {
 		return ""
 	}
-	latest := latestVersion(verbose)
+	latest := latestVersion(verbose, fetch)
 	if latest == "" || !isNewerVersion(latest, buildinfo.Version) {
 		if verbose {
-			color.New(color.Faint).Fprintf(os.Stderr, "  version check: up to date (%s)\n", buildinfo.Version) //nolint:errcheck,gosec
+			versionDim.Fprintf(os.Stderr, "  version check: up to date (%s)\n", buildinfo.Version) //nolint:errcheck,gosec
 		}
 		return ""
 	}
@@ -167,7 +178,7 @@ func notifyIfUpdateAvailable() {
 		return
 	}
 	verbose, _ := rootCmd.PersistentFlags().GetBool("verbose")
-	latest := newerRelease(verbose)
+	latest := newerRelease(verbose, true)
 	if latest == "" {
 		return
 	}
