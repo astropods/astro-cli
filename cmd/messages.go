@@ -2476,7 +2476,7 @@ func errAgentHasBlueprint(name string) error {
 }
 
 func errEvalAgentWithDeploymentFlag(flag string) error {
-	return fmt.Errorf("use --agent or --%s, not both: --agent picks an external agent (from %s agent create), which has no deployment, and --%s picks a deployed agent", flag, buildinfo.BinaryName, flag)
+	return fmt.Errorf("use --agent or --%s, not both: --agent picks an external agent (from %s agent create), which has no deployment, and --%s is for a deployed agent", flag, buildinfo.BinaryName, flag)
 }
 
 func errExternalAgentNotFound(name, account string) error {
