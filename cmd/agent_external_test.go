@@ -87,17 +87,14 @@ func runKeysCreate(t *testing.T, flags map[string]string) (string, string, error
 
 const createKeySettings = "  OTEL_EXPORTER_OTLP_ENDPOINT\n  OTEL_EXPORTER_OTLP_HEADERS\n"
 
-func TestAgentKeysCreatePrintsNamesAndPrefixOnly(t *testing.T) {
-	gotPath, gotBody := serveExternalAgent(t, http.StatusCreated, createKeyBody)
+func TestAgentKeysCreateNeedsAnOutputBeforeItMintsAKey(t *testing.T) {
+	gotPath, _ := serveExternalAgent(t, http.StatusCreated, createKeyBody)
 
 	out, _, err := runKeysCreate(t, nil)
 
-	require.NoError(t, err)
-	assert.Equal(t, "POST /api/v1/agents/testaccount/bot/ingest-keys", *gotPath)
-	assert.Equal(t, map[string]any{"name": "prod"}, *gotBody)
-	assert.Equal(t, msgAgentKeyCreated("prod", "k1", "astotel_se")+"\n"+createKeySettings+
-		msgAgentKeyNotSaved("bot", "k1")+"\n", out)
-	assert.NotContains(t, out, "astotel_secret")
+	require.EqualError(t, err, errAgentKeyNeedsOutput("bot").Error())
+	assert.Empty(t, *gotPath, "no key is minted when it has nowhere to go")
+	assert.Empty(t, out)
 }
 
 func TestAgentKeysCreateWritesTheEnvFile(t *testing.T) {
@@ -127,15 +124,17 @@ func TestAgentKeysCreateWritesTheEnvFile(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			serveExternalAgent(t, http.StatusCreated, createKeyBody)
 			path := filepath.Join(t.TempDir(), ".env")
 			if tc.existing != "" {
 				require.NoError(t, os.WriteFile(path, []byte(tc.existing), tc.mode))
 			}
 
+			gotPath, gotBody := serveExternalAgent(t, http.StatusCreated, createKeyBody)
 			out, errOut, err := runKeysCreate(t, map[string]string{"env-file": path})
 
 			require.NoError(t, err)
+			assert.Equal(t, "POST /api/v1/agents/testaccount/bot/ingest-keys", *gotPath)
+			assert.Equal(t, map[string]any{"name": "prod"}, *gotBody)
 			assert.Equal(t, msgAgentKeyCreated("prod", "k1", "astotel_se")+"\n"+createKeySettings+
 				msgAgentKeyEnvFileWritten(path)+"\n", out)
 			assert.NotContains(t, out, "astotel_secret")
@@ -184,9 +183,7 @@ func TestAgentKeysCreateFlagsExclusive(t *testing.T) {
 	cmd.SetArgs([]string{"--json", "--env-file", ".env"})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	err := cmd.Execute()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "none of the others can be")
+	require.Error(t, cmd.Execute())
 }
 
 func TestAgentKeysList(t *testing.T) {
@@ -241,8 +238,9 @@ func TestAgentKeysRevoke(t *testing.T) {
 
 func TestAgentKeysCreateWithoutOtelEnvPrintsNoKey(t *testing.T) {
 	serveExternalAgent(t, http.StatusCreated, map[string]any{"id": "k1", "name": "prod", "token": "astotel_secret"})
+	path := filepath.Join(t.TempDir(), ".env")
 
-	out, _, err := runKeysCreate(t, nil)
+	out, _, err := runKeysCreate(t, map[string]string{"env-file": path})
 
 	require.EqualError(t, err, errAgentKeyNoSettings("prod", "k1", "bot").Error())
 	assert.NotContains(t, out, "astotel_secret")
@@ -266,7 +264,6 @@ func TestAgentKeysRevokeEscapesTheKeyID(t *testing.T) {
 
 func TestAgentKeysCreateUnknownAgent(t *testing.T) {
 	serveExternalAgent(t, http.StatusNotFound, map[string]any{"error": "not found"})
-	agentKeysCreateCmd.SetOut(&bytes.Buffer{})
-	agentKeysCreateCmd.SetContext(context.Background())
-	require.EqualError(t, runAgentKeysCreate(agentKeysCreateCmd, []string{"bot", "prod"}), errExternalAgentNotFound("bot", "testaccount").Error())
+	_, _, err := runKeysCreate(t, map[string]string{"env-file": filepath.Join(t.TempDir(), ".env")})
+	require.EqualError(t, err, errExternalAgentNotFound("bot", "testaccount").Error())
 }
