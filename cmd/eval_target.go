@@ -70,9 +70,31 @@ func registerEvalTargetFlags(cmd *cobra.Command) {
 	addAgentTargetFlags(cmd)
 	cmd.Flags().String("agent", "", "Name of an external agent, which has no deployment (from "+buildinfo.BinaryName+" agent create)")
 	cmd.MarkFlagsOneRequired(append([]string{"agent"}, agentTargetFlags...)...) //nolint:errcheck,gosec
-	for _, f := range append([]string{"blueprint"}, agentTargetFlags...) {
+	// The marks stay for shell completion, which does not suggest a flag that
+	// is exclusive with one already given.
+	for _, f := range evalDeploymentFlags {
 		cmd.MarkFlagsMutuallyExclusive("agent", f) //nolint:errcheck,gosec
 	}
+	// PreRunE runs before cobra checks flag groups, so this message replaces
+	// cobra's generic "none of the others can be" error.
+	cmd.PreRunE = rejectAgentWithDeploymentFlag
+}
+
+// evalDeploymentFlags are the flags for a deployed agent, which --agent cannot take.
+var evalDeploymentFlags = append([]string{"blueprint"}, agentTargetFlags...)
+
+// rejectAgentWithDeploymentFlag stops --agent with a flag for a deployed
+// agent, and says which of the two to keep.
+func rejectAgentWithDeploymentFlag(cmd *cobra.Command, _ []string) error {
+	if !cmd.Flags().Changed("agent") {
+		return nil
+	}
+	for _, f := range evalDeploymentFlags {
+		if cmd.Flags().Changed(f) {
+			return errEvalAgentWithDeploymentFlag(f)
+		}
+	}
+	return nil
 }
 
 func resolveEvalTarget(cmd *cobra.Command, at AccountToken, verbose bool) (evalTarget, error) {
