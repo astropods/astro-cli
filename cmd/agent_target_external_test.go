@@ -273,3 +273,45 @@ func TestEvalTargetTakesAnExternalAgentByName(t *testing.T) {
 	assert.True(t, target.external())
 	assert.Equal(t, "ext-agent", target.Name)
 }
+
+func TestFindExternalAgentByUIDReadsEveryPage(t *testing.T) {
+	var queries []string
+	setupAgentTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agents/testaccount":
+			queries = append(queries, r.URL.RawQuery)
+			if r.URL.Query().Get("offset") == "0" {
+				jsonHandler(http.StatusOK, map[string]any{"has_more": true, "agents": []any{
+					map[string]any{"name": "my-agent", "agent_type": "hosted"},
+				}})(w, r)
+				return
+			}
+			jsonHandler(http.StatusOK, map[string]any{"has_more": false, "agents": []any{
+				map[string]any{"name": "ext-agent", "agent_type": "external"},
+			}})(w, r)
+		case extAgentPath:
+			jsonHandler(http.StatusOK, extAgentRecord)(w, r)
+		default:
+			jsonHandler(http.StatusNotImplemented, map[string]any{"error": "unexpected request"})(w, r)
+		}
+	}))
+
+	agent := findExternalAgentByUID(t.Context(), AccountToken{Account: "testaccount", Token: "token"}, extAgentUID, false)
+	require.NotNil(t, agent)
+	assert.Equal(t, "ext-agent", agent.Name)
+	assert.Equal(t, []string{"limit=100&offset=0", "limit=100&offset=1"}, queries)
+}
+
+func TestAgentAlertsFallsBackToTheDeploymentRoute(t *testing.T) {
+	got := setupAgentOpsServer(t, map[string]opsReply{
+		"GET " + opsAgent + "/alerts/history": {http.StatusNotFound, map[string]any{"error": "agent not found"}},
+		"GET " + opsDeployment + "/alerts/history": {http.StatusOK, map[string]any{"episodes": []any{
+			map[string]any{"name": "oom", "title": "Out of memory", "severity": "warning", "workload": "agent", "firedAt": "2026-12-08T08:00:00Z", "resolvedAt": nil},
+		}}},
+	})
+	out, err := runAgentOp(t, agentAlertsCmd, map[string]string{"name": "my-agent"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"GET " + opsAgent + "/alerts/history", "GET " + opsDeployment + "/alerts/history"}, paths(*got))
+	assert.Contains(t, out, "Out of memory")
+	assert.Contains(t, out, "health")
+}

@@ -192,6 +192,20 @@ func (r agentAlertHistoryResponse) rows() []alertRow {
 	return rows
 }
 
+// deploymentAlertHistory reads GET /deployments/:id/alerts/history: the
+// deployment's health episodes, without policy runs.
+func deploymentAlertHistory(cmd *cobra.Command, deploymentID string, q url.Values, at AccountToken, verbose bool) (agentAlertHistoryResponse, int, error) {
+	u := fmt.Sprintf("%s/api/v1/deployments/%s/alerts/history?%s", agentBaseURL(), url.PathEscape(deploymentID), q.Encode())
+	var body struct {
+		Episodes []deploymentAlertEpisode `json:"episodes"`
+	}
+	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &body)
+	return agentAlertHistoryResponse{
+		Firings:     []agentPolicyFiring{},
+		Deployments: []agentDeploymentAlertHistory{{DeploymentID: deploymentID, Episodes: body.Episodes}},
+	}, status, err
+}
+
 func runAgentAlerts(cmd *cobra.Command, _ []string) error {
 	window, _ := cmd.Flags().GetDuration("window")
 	if window <= 0 || window > agentAlertsMaxWindow {
@@ -211,14 +225,21 @@ func runAgentAlerts(cmd *cobra.Command, _ []string) error {
 	u := apiPath(agentBaseURL(), at.Account, "agents", url.PathEscape(target.Name), "alerts", "history") + "?" + q.Encode()
 	var result agentAlertHistoryResponse
 	status, err := apiCall(cmd.Context(), http.MethodGet, u, nil, at.Token, verbose, &result)
+	fromAgent := true
+	if isNotFound(status, err) && !target.external() {
+		// A deployment of another account's agent has no agent record in this
+		// account. Its own route still has its health alerts.
+		result, status, err = deploymentAlertHistory(cmd, target.DeploymentID, q, at, verbose)
+		fromAgent = false
+	}
 	if isNotFound(status, err) {
 		return target.notFound(at.Account)
 	}
 	if err != nil {
 		return err
 	}
-	// The route serves the whole agent. A hosted target is one deployment.
-	if !target.external() {
+	// The agent route serves the whole agent. A hosted target is one deployment.
+	if fromAgent && !target.external() {
 		uid := ""
 		var agent agentRecord
 		if _, err := apiCall(cmd.Context(), http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents", url.PathEscape(target.Name)), nil, at.Token, verbose, &agent); err == nil {

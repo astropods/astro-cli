@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -219,22 +220,34 @@ func getExternalAgent(ctx context.Context, at AccountToken, name string, verbose
 
 // findExternalAgentByUID finds the external agent with this uid. The agent
 // list has no uid, so each external agent on it is read once. Accounts have
-// few external agents.
+// few external agents. The list comes in pages (the server's default page is
+// 50), so every page is read.
 func findExternalAgentByUID(ctx context.Context, at AccountToken, uid string, verbose bool) *agentRecord {
-	var list struct {
-		Agents []agentRecord `json:"agents"`
-	}
-	if _, err := apiCall(ctx, http.MethodGet, apiPath(agentBaseURL(), at.Account, "agents"), nil, at.Token, verbose, &list); err != nil {
-		return nil
-	}
-	for _, a := range list.Agents {
-		if a.AgentType != agentTypeExternal {
-			continue
+	for offset := 0; ; {
+		var page struct {
+			Agents  []agentRecord `json:"agents"`
+			HasMore bool          `json:"has_more"`
 		}
-		agent, err := getExternalAgent(ctx, at, a.Name, verbose)
-		if err == nil && agent != nil && agent.UID == uid {
-			return agent
+		q := url.Values{"limit": {strconv.Itoa(agentListPageSize)}, "offset": {strconv.Itoa(offset)}}
+		u := apiPath(agentBaseURL(), at.Account, "agents") + "?" + q.Encode()
+		if _, err := apiCall(ctx, http.MethodGet, u, nil, at.Token, verbose, &page); err != nil {
+			return nil
 		}
+		for _, a := range page.Agents {
+			if a.AgentType != agentTypeExternal {
+				continue
+			}
+			agent, err := getExternalAgent(ctx, at, a.Name, verbose)
+			if err == nil && agent != nil && agent.UID == uid {
+				return agent
+			}
+		}
+		if !page.HasMore || len(page.Agents) == 0 {
+			return nil
+		}
+		offset += len(page.Agents)
 	}
-	return nil
 }
+
+// agentListPageSize is the largest page GET /agents/:account serves.
+const agentListPageSize = 100
