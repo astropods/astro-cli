@@ -2512,16 +2512,20 @@ func errUnknownCommand(groupPath, name string, suggestions []string, latest stri
 		}
 		didYouMean = "Did you mean " + strings.Join(paths, " or ") + "?"
 	}
-	if latest == "" {
+	var e *cliError
+	switch {
+	case latest == "" && didYouMean != "":
+		e = newCLIError(headline, didYouMean, nil)
+	case latest == "":
+		e = newCLIError(headline, fmt.Sprintf("Run `%s --help` to see its commands.", groupPath), nil)
+	default:
+		cause := fmt.Errorf("this CLI is %s and %s is out, so the command can be in the newer release", buildinfo.Version, latest)
+		fix := fmt.Sprintf("Run `%s upgrade`, then run the command again.", buildinfo.BinaryName)
 		if didYouMean != "" {
-			return newCLIError(headline, didYouMean, nil)
+			fix = didYouMean + " If not, run `" + buildinfo.BinaryName + " upgrade`, then run the command again."
 		}
-		return newCLIError(headline, fmt.Sprintf("Run `%s --help` to see its commands.", groupPath), nil)
+		e = newCLIError(headline, fix, cause)
 	}
-	cause := fmt.Errorf("this CLI is %s and %s is out, so the command can be in the newer release", buildinfo.Version, latest)
-	fix := fmt.Sprintf("Run `%s upgrade`, then run the command again.", buildinfo.BinaryName)
-	if didYouMean != "" {
-		fix = didYouMean + " If not, run `" + buildinfo.BinaryName + " upgrade`, then run the command again."
-	}
-	return newCLIError(headline, fix, cause)
+	e.user = true
+	return e
 }

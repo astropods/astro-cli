@@ -167,7 +167,11 @@ func TestErrUnknownCommand(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, errUnknownCommand(bin+" agent", "frob", tc.suggestions, tc.latest).Error())
+			e := errUnknownCommand(bin+" agent", "frob", tc.suggestions, tc.latest)
+			assert.Equal(t, tc.want, e.Error())
+			// Telemetry counts an unknown command as a user error, as it did
+			// when Cobra's own "unknown command" error reached it.
+			assert.True(t, e.UserError())
 		})
 	}
 }
