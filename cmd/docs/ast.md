@@ -188,6 +188,11 @@ a default on a secret input, the file is sent without that default. In
 `astropods.deploy.yml`, each literal variable value is sent empty; `ref` and
 `file` entries are sent as written.
 
+**External agents:** The first push of an external agent (one that sends
+traces with ingest keys and has no build) makes it hosted. The server then
+revokes all of the agent's ingest keys, so its exporters stop sending traces.
+Its traces stay. Before that push, the CLI warns: `This revokes N ingest keys.`
+
 After pushing, **navigate to the Astropods platform** to see your agent and deploy it. As an agent builder/operator, you’ll see it in your **operator sandbox**. When you deploy an agent there, it receives a **dedicated hostname** that you can use to connect Slack or call as an API.
 
 **Build on every push:** if the project is on GitHub, `ast blueprint connect` connects the repository to the blueprint. After that, every push to the branch builds a new version on the server. Run it in the directory that holds `astropods.yml`, once the branch is on GitHub.
