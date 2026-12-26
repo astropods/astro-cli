@@ -104,6 +104,28 @@ func TestCollectBlueprintFiles(t *testing.T) {
 	}
 }
 
+func TestCollectBlueprintFilesSendsACustomSpecNameAsAstropodsYml(t *testing.T) {
+	for _, tt := range []struct {
+		specName string
+		want     string
+	}{
+		{"my-agent.yml", "astropods.yml"},
+		{"astro.yml", "astropods.yml"},
+		{"astropods.yml", "astropods.yml"},
+		{"astropods.yaml", "astropods.yaml"},
+	} {
+		t.Run(tt.specName, func(t *testing.T) {
+			root := writeBlueprintTree(t, map[string]string{
+				tt.specName: "name: my-agent\n",
+				"AGENT.md":  "# Agent",
+			})
+			files := collectBlueprintFiles(filepath.Join(root, tt.specName), false)
+			assert.Equal(t, []string{tt.want, "AGENT.md"}, blueprintFilePaths(files), "the server keeps only astropods.yml or astropods.yaml as the spec")
+			assert.Equal(t, "name: my-agent\n", files[0].Content)
+		})
+	}
+}
+
 func TestCollectBlueprintFilesStopsAtTheTotalSize(t *testing.T) {
 	tree := map[string]string{"astropods.yml": "name: my-agent\n"}
 	chunk := strings.Repeat("a", maxBlueprintFileSize)

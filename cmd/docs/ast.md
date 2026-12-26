@@ -180,7 +180,8 @@ the provenance of an image built earlier.
 **Blueprint files:** The push sends the files that Astropods reads with the
 build, so the agent's **Source** page can show them: `astropods.yml`,
 `AGENT.md`, `EVALUATION.yaml`, `astropods.deploy.yml`, and each `prompt_file`
-that `EVALUATION.yaml` names. It sends no other file. It skips paths that the
+that `EVALUATION.yaml` names. A spec read from another name, such as
+`ast push -f my-agent.yml`, is sent as `astropods.yml`. It sends no other file. It skips paths that the
 root `.gitignore` ignores, a `prompt_file` outside the spec's directory, and
 files over 256 KiB. A push sends at most 2 MiB. If `astropods.yml` sets
 a default on a secret input, the file is sent without that default. In

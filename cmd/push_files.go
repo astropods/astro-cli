@@ -37,7 +37,9 @@ type blueprintFile struct {
 // .gitignore ignores, binary or non-UTF-8 files and files over
 // maxBlueprintFileSize, and stops at the total limit.
 //
-// The spec is sent as written unless it sets a default on a secret input:
+// The spec is sent as astropods.yml when its file has another name
+// (storedSpecName). It is sent as written unless it sets a default on a
+// secret input:
 // then it is sent without those defaults, as spec_content is. The deploy file
 // is sent without its literal variable values, which can hold keys.
 func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
@@ -122,9 +124,24 @@ func collectBlueprintFiles(specPath string, verbose bool) []blueprintFile {
 			continue
 		}
 		total += len(data)
-		files = append(files, blueprintFile{Path: filepath.ToSlash(rel), Content: string(data)})
+		sent := filepath.ToSlash(rel)
+		if rel == filepath.Base(specPath) {
+			sent = storedSpecName(rel)
+		}
+		files = append(files, blueprintFile{Path: sent, Content: string(data)})
 	}
 	return files
+}
+
+// storedSpecName is the name the spec is sent under. astro-server stores and
+// serves only astropods.yml or astropods.yaml as the spec (blueprintfiles in
+// astro-server), so a spec read from another name, such as push -f
+// my-agent.yml or an astro.yml alias, is sent as astropods.yml.
+func storedSpecName(name string) string {
+	if strings.EqualFold(name, "astropods.yml") || strings.EqualFold(name, "astropods.yaml") {
+		return name
+	}
+	return "astropods.yml"
 }
 
 // specWithoutSecretDefaults returns data, or, when the spec sets a default on
