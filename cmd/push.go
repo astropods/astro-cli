@@ -212,6 +212,48 @@ func resolvePushName(ctx context.Context, warnW io.Writer, serverURL string, at 
 	return name, nil
 }
 
+// agentTypeExternal is the agent_type the server gives an agent that sends
+// traces with ingest keys and has no build or deployment.
+const agentTypeExternal = "external"
+
+// externalAgentKeyCount returns how many active ingest keys name has when it
+// is an external agent, or 0. The server revokes them all when it stores the
+// agent's first build. Any failed read returns 0: the warning is best effort
+// and never blocks a push.
+func externalAgentKeyCount(ctx context.Context, serverURL string, at AccountToken, name string, verbose bool) int {
+	var agent struct {
+		Type string `json:"agent_type"`
+	}
+	status, err := apiCall(ctx, http.MethodGet, apiPath(serverURL, at.Account, "agents", name), nil, at.Token, verbose, &agent)
+	if err != nil || status != http.StatusOK || agent.Type != agentTypeExternal {
+		return 0
+	}
+	var keys struct {
+		Keys []agentIngestKey `json:"keys"`
+	}
+	status, err = apiCall(ctx, http.MethodGet, apiPath(serverURL, at.Account, "agents", name, "ingest-keys"), nil, at.Token, verbose, &keys)
+	if err != nil || status != http.StatusOK {
+		return 0
+	}
+	return len(keys.Keys)
+}
+
+func msgPushRevokesIngestKeys(name string, n int) string {
+	keys := "ingest keys"
+	if n == 1 {
+		keys = "ingest key"
+	}
+	return fmt.Sprintf("%q is an external agent. Its first push makes it hosted. This revokes %d %s, so its exporters stop sending traces. Its traces stay.", name, n, keys)
+}
+
+// warnIngestKeysRevoked warns before the first push of an external agent,
+// which revokes the agent's ingest keys.
+func warnIngestKeysRevoked(ctx context.Context, warnW io.Writer, serverURL string, at AccountToken, name string, verbose bool) {
+	if n := externalAgentKeyCount(ctx, serverURL, at, name, verbose); n > 0 {
+		fmt.Fprintf(warnW, "%s⚠%s  %s\n", colorYellow, colorReset, msgPushRevokesIngestKeys(name, n)) //nolint:errcheck,gosec
+	}
+}
+
 // runPush assumes the spec in cfg.SpecPath is valid; callers must validate before invoking.
 // w is the destination for human-readable output and errW its stderr counterpart
 // (typically cmd.OutOrStdout() and cmd.ErrOrStderr()); tests can redirect by passing
@@ -244,6 +286,7 @@ func runPush(ctx context.Context, w, errW io.Writer, at AccountToken, cfg PushPi
 		return err
 	}
 	writePushLink(cfg.SpecPath, at.Account, cfg.AgentName)
+	warnIngestKeysRevoked(ctx, humanW, serverURL, at, cfg.AgentName, cfg.Verbose)
 
 	registryHost, err := getRegistryHost(registryURL)
 	if err != nil {
