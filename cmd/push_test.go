@@ -577,6 +577,7 @@ func TestRegisterAgent_PermissionRaceIsActionable(t *testing.T) {
 		"spec: blueprint/v1",
 		"",
 		nil,
+		nil,
 		"private",
 		false,
 		true,
@@ -600,7 +601,7 @@ func TestRegisterAgentWithServerSendsGitMetadataWhenAvailable(t *testing.T) {
 
 	err := registerAgentWithServer(
 		context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-		"spec: blueprint/v1", "", nil, "private", false, true, "acme",
+		"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme",
 		gitmetadata.Metadata{
 			CommitSHA:        "0123456789abcdef0123456789abcdef01234567",
 			CommitMessage:    "feat: preserve git context\n\nCommit body",
@@ -642,7 +643,7 @@ func TestRegisterAgentWithServerUpgradeRequired(t *testing.T) {
 
 			err := registerAgentWithServer(
 				context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-				"spec: blueprint/v1", "", nil, "private", false, true, "acme", gitmetadata.Metadata{},
+				"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme", gitmetadata.Metadata{},
 			)
 
 			require.EqualError(t, err, tt.wantErr)
@@ -663,7 +664,7 @@ func TestRegisterAgentWithServerOmitsUnavailableGitMetadata(t *testing.T) {
 
 	err := registerAgentWithServer(
 		context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-		"spec: blueprint/v1", "", nil, "private", false, true, "acme",
+		"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme",
 		gitmetadata.Metadata{},
 	)
 
@@ -687,7 +688,7 @@ func TestRegisterAgentWithServerOmitsUnknownGitStatusButKeepsCommit(t *testing.T
 
 	err := registerAgentWithServer(
 		context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-		"spec: blueprint/v1", "", nil, "private", false, true, "acme",
+		"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme",
 		gitmetadata.Metadata{
 			CommitSHA:     "0123456789abcdef0123456789abcdef01234567",
 			CommitMessage: "feat: incomplete provenance",
@@ -714,7 +715,7 @@ func TestRegisterAgentWithServerSendsVerifiedCleanGitStatus(t *testing.T) {
 
 	err := registerAgentWithServer(
 		context.Background(), srv.URL, "daily-driver", "build-id", "registry.example.com/acme",
-		"spec: blueprint/v1", "", nil, "private", false, true, "acme",
+		"spec: blueprint/v1", "", nil, nil, "private", false, true, "acme",
 		gitmetadata.Metadata{
 			CommitSHA:              "0123456789abcdef0123456789abcdef01234567",
 			CommitMessage:          "feat: clean build",
@@ -819,7 +820,7 @@ func TestRegisterAgentWithServer_RefusalIsReportedOnce(t *testing.T) {
 			refusingServer(t, tt.status, tt.body)
 
 			err := registerAgentWithServer(context.Background(), pushBaseURL(), "daily-driver", "build-id",
-				"registry.example.com/acme", "spec: blueprint/v1", "", nil, "private", false, true, "acme", gitmetadata.Metadata{})
+				"registry.example.com/acme", "spec: blueprint/v1", "", nil, nil, "private", false, true, "acme", gitmetadata.Metadata{})
 
 			assertSingleRegistrationMessage(t, err, tt.wantErr, tt.wantExit)
 		})
@@ -871,7 +872,7 @@ func TestRegisterAgentWithServer_UnauthorizedSuggestsLogin(t *testing.T) {
 			refusingServer(t, http.StatusUnauthorized, tt.body)
 
 			err := registerAgentWithServer(context.Background(), pushBaseURL(), "daily-driver", "build-id",
-				"registry.example.com/acme", "spec: blueprint/v1", "", nil, "private", false, true, "acme", gitmetadata.Metadata{})
+				"registry.example.com/acme", "spec: blueprint/v1", "", nil, nil, "private", false, true, "acme", gitmetadata.Metadata{})
 
 			require.EqualError(t, err, tt.wantErr)
 			assert.NotContains(t, err.Error(), "{", "raw JSON must never reach the user")
@@ -2090,4 +2091,74 @@ func TestRunBlueprintPushJSONKeepsStdoutToTheResultObject(t *testing.T) {
 	human := stripANSI(stderr.String())
 	assert.Contains(t, human, `spec name "spec-name" overridden to "renamed-agent"`)
 	assert.Contains(t, human, "Pushing")
+}
+
+// ingestKeyServer answers the agent read with agentType and the key list with
+// keys active keys, and counts the key reads.
+func ingestKeyServer(t *testing.T, agentType string, keys int, keyReads *int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/agents/acme/my-agent":
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": "my-agent", "agent_type": agentType})
+		case "/api/v1/agents/acme/my-agent/ingest-keys":
+			*keyReads++
+			list := make([]map[string]any, keys)
+			for i := range list {
+				list[i] = map[string]any{"id": fmt.Sprintf("key-%d", i), "name": "k", "token_prefix": "ak_"}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"keys": list})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// The first push of an external agent makes it hosted, and the server then
+// revokes its ingest keys, so the push warns first.
+func TestWarnIngestKeysRevoked(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		agentType string
+		keys      int
+		want      string
+		keyReads  int
+	}{
+		{"external with keys", "external", 2, "This revokes 2 ingest keys,", 1},
+		{"external with one key", "external", 1, "This revokes 1 ingest key,", 1},
+		{"external with no active key", "external", 0, "", 1},
+		{"hosted agent", "hosted", 3, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var keyReads int
+			srv := ingestKeyServer(t, tc.agentType, tc.keys, &keyReads)
+			var warn bytes.Buffer
+			warnIngestKeysRevoked(context.Background(), &warn, srv.URL, AccountToken{Account: "acme", Token: "token"}, "my-agent", false)
+			if tc.want == "" && warn.Len() != 0 {
+				t.Errorf("warning = %q, want none", warn.String())
+			}
+			if tc.want != "" && !strings.Contains(warn.String(), tc.want) {
+				t.Errorf("warning = %q, want it to contain %q", warn.String(), tc.want)
+			}
+			if keyReads != tc.keyReads {
+				t.Errorf("key reads = %d, want %d: only an external agent's keys are read", keyReads, tc.keyReads)
+			}
+		})
+	}
+}
+
+// A failed read never blocks the push and prints no warning.
+func TestWarnIngestKeysRevokedIsSilentWhenTheReadFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	var warn bytes.Buffer
+	warnIngestKeysRevoked(context.Background(), &warn, srv.URL, AccountToken{Account: "acme", Token: "token"}, "my-agent", false)
+	if warn.Len() != 0 {
+		t.Errorf("warning = %q, want none", warn.String())
+	}
 }

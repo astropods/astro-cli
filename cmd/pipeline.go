@@ -49,6 +49,9 @@ type PushPipelineConfig struct {
 //		Push().
 //		TransformSpec().
 //		StripSecrets().
+//		LoadReadme().
+//		UploadReadmeAssets().
+//		CollectFiles().
 //		Register().
 //		Err()
 type PushPipeline struct {
@@ -62,6 +65,7 @@ type PushPipeline struct {
 	tag          string
 	readme       string
 	readmeAssets map[string]string
+	files        []blueprintFile
 	visibility   Visibility
 	gitMetadata  gitmetadata.Metadata
 
@@ -362,6 +366,17 @@ func (p *PushPipeline) UploadReadmeAssets() *PushPipeline {
 	})
 }
 
+// CollectFiles reads the blueprint files Register sends, so the agent's source
+// page can show them. See collectBlueprintFiles for what it reads.
+func (p *PushPipeline) CollectFiles() *PushPipeline {
+	return p.step(func() error {
+		printStep("Collecting blueprint files...")
+		p.files = collectBlueprintFiles(p.cfg.SpecPath, p.cfg.Verbose)
+		printStepDone(fmt.Sprintf("%d file(s)", len(p.files)))
+		return nil
+	})
+}
+
 // ResolveVisibility queries the server for the current agent state and resolves
 // the target visibility, prompting for confirmation if needed.
 func (p *PushPipeline) ResolveVisibility() *PushPipeline {
@@ -409,7 +424,7 @@ func (p *PushPipeline) Register() *PushPipeline {
 
 		printStep("Registering agent with server...")
 		if err := registerAgentWithServer(p.ctx, pushBaseURL(), p.cfg.AgentName, p.tag, registryPath,
-			string(transformedSpecData), p.readme, p.readmeAssets, string(p.visibility), p.cfg.Verbose, false, p.cfg.Account, p.gitMetadata); err != nil {
+			string(transformedSpecData), p.readme, p.readmeAssets, p.files, string(p.visibility), p.cfg.Verbose, false, p.cfg.Account, p.gitMetadata); err != nil {
 			printStepFail()
 			return err
 		}
